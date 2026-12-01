@@ -930,6 +930,249 @@ function initStats() {
   $('#stPrev').onclick = () => { $('#stMonth').value = monthShift($('#stMonth').value, -1); renderStats(); };
   $('#stNext').onclick = () => { $('#stMonth').value = monthShift($('#stMonth').value, 1); renderStats(); };
   $('#stMonth').onchange = renderStats;
+  $('#btnYear').onclick = () => openYearReport();
+}
+
+/* ---------- 年度账单 ---------- */
+/** 汇总某一年的账目：总额/月度/分类/商家/年度之最 */
+function yearStats(year) {
+  const ys = String(year);
+  const tx = loadTx().filter(t => (t.date || '').slice(0, 4) === ys);
+  const out = tx.filter(t => t.direction === 'out');
+  const inc = tx.filter(t => t.direction === 'in');
+  const totalOut = out.reduce((s, t) => s + t.amount, 0);
+  const totalIn = inc.reduce((s, t) => s + t.amount, 0);
+  const months = [];
+  for (let m = 1; m <= 12; m++) {
+    const mm = String(m).padStart(2, '0');
+    months.push({
+      label: m + '月',
+      v: +out.filter(t => (t.date || '').slice(5, 7) === mm).reduce((s, t) => s + t.amount, 0).toFixed(2)
+    });
+  }
+  const byCat = {};
+  out.forEach(t => { const c = t.category || '其他'; byCat[c] = (byCat[c] || 0) + t.amount; });
+  const cats = Object.keys(byCat).map(c => ({ label: c, v: +byCat[c].toFixed(2), color: catColor(c) })).sort((a, b) => b.v - a.v);
+  const byPayee = {};
+  out.forEach(t => {
+    const p = t.payee || '（无名）';
+    const g = byPayee[p] = byPayee[p] || { payee: p, count: 0, total: 0 };
+    g.count++; g.total += t.amount;
+  });
+  const payees = Object.keys(byPayee).map(k => {
+    const g = byPayee[k]; g.total = +g.total.toFixed(2); return g;
+  }).sort((a, b) => b.total - a.total);
+  // 年度之最
+  const maxTx = out.slice().sort((a, b) => b.amount - a.amount)[0] || null;
+  const withV = months.filter(m => m.v > 0);
+  const maxMonth = withV.slice().sort((a, b) => b.v - a.v)[0] || null;
+  const minMonth = withV.slice().sort((a, b) => a.v - b.v)[0] || null;
+  const byDay = {};
+  out.forEach(t => { byDay[t.date] = (byDay[t.date] || 0) + t.amount; });
+  let maxDay = null;
+  Object.keys(byDay).forEach(d => {
+    if (!maxDay || byDay[d] > maxDay.v) maxDay = { date: d, v: +byDay[d].toFixed(2) };
+  });
+  const mostVisit = payees.slice().sort((a, b) => b.count - a.count)[0] || null;
+  const byMonthCount = {};
+  tx.forEach(t => { const mm = (t.date || '').slice(5, 7); byMonthCount[mm] = (byMonthCount[mm] || 0) + 1; });
+  let busiest = null;
+  Object.keys(byMonthCount).forEach(mm => {
+    if (!busiest || byMonthCount[mm] > busiest.count) busiest = { month: parseInt(mm, 10), count: byMonthCount[mm] };
+  });
+  const night = out.filter(t => {
+    const h = parseInt((t.time || '').slice(0, 2), 10);
+    return !isNaN(h) && (h >= 22 || h < 5);
+  });
+  return {
+    year: ys, txCount: tx.length,
+    totalOut: +totalOut.toFixed(2), totalIn: +totalIn.toFixed(2),
+    months, cats, payees, maxTx, maxMonth, minMonth, maxDay, mostVisit, busiest,
+    nightCount: night.length, nightTotal: +night.reduce((s, t) => s + t.amount, 0).toFixed(2)
+  };
+}
+
+/** 年度之最条目（报告与海报共用） */
+function yearFunFacts(s) {
+  const f = [];
+  if (s.maxTx) f.push({ k: '最贵的一笔', v: (s.maxTx.payee || '（无名）') + (s.maxTx.item ? ' · ' + s.maxTx.item : '') + ' ¥' + fmtMoney(s.maxTx.amount) + '（' + s.maxTx.date + '）' });
+  if (s.maxMonth) f.push({ k: '花钱最多的月份', v: s.maxMonth.label + ' ¥' + fmtMoney(s.maxMonth.v) });
+  if (s.minMonth) f.push({ k: '最省的月份', v: s.minMonth.label + ' ¥' + fmtMoney(s.minMonth.v) });
+  if (s.maxDay) f.push({ k: '单日最高消费', v: s.maxDay.date + ' ¥' + fmtMoney(s.maxDay.v) });
+  if (s.mostVisit) f.push({ k: '最常去的商家', v: s.mostVisit.payee + '（' + s.mostVisit.count + ' 次）' });
+  if (s.busiest) f.push({ k: '记账最勤的月份', v: s.busiest.month + ' 月（' + s.busiest.count + ' 笔）' });
+  if (s.nightCount) f.push({ k: '夜猫子时刻（22 点后）', v: s.nightCount + ' 笔 · ¥' + fmtMoney(s.nightTotal) });
+  return f;
+}
+
+let _yearOv = null;
+function openYearReport(preferYear) {
+  const years = Array.from(new Set(loadTx().map(t => (t.date || '').slice(0, 4)).filter(y => /^\d{4}$/.test(y)))).sort().reverse();
+  if (!years.length) { toast('还没有账目数据，先导入账单'); return; }
+  const y = String(preferYear || (years.indexOf(String(new Date().getFullYear())) >= 0 ? new Date().getFullYear() : years[0]));
+  if (!_yearOv) {
+    _yearOv = document.createElement('div');
+    _yearOv.id = 'yearOv';
+    _yearOv.style.cssText = 'position:fixed;inset:0;z-index:200;background:var(--bg);overflow-y:auto;display:none';
+    document.body.appendChild(_yearOv);
+  }
+  renderYearReport(y, years);
+  _yearOv.style.display = 'block';
+}
+function closeYearReport() { if (_yearOv) _yearOv.style.display = 'none'; }
+
+function renderYearReport(y, years) {
+  const s = yearStats(y);
+  const ov = _yearOv;
+  const facts = yearFunFacts(s);
+  const total = s.totalOut;
+  const top10 = s.payees.slice(0, 10);
+  ov.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.className = 'wrap';
+  wrap.innerHTML =
+    '<div class="datebar" style="margin-top:14px">' +
+      '<button id="yrClose">← 返回</button>' +
+      '<div class="chips" id="yrChips" style="flex:1;justify-content:center">' +
+        years.map(yy => '<span class="chip' + (yy === y ? ' on' : '') + '" data-y="' + yy + '">' + yy + '</span>').join('') +
+      '</div>' +
+      '<button id="yrSave">存成图片</button>' +
+    '</div>' +
+    '<div class="hero">' +
+      '<div class="date">' + y + ' 年度账单</div>' +
+      '<div class="kcal-big"><span>' + fmtMoney(s.totalOut) + '</span><em>元</em></div>' +
+      '<div class="kcal-sub">年度支出 · 收入 ' + fmtMoney(s.totalIn) + ' 元 · 结余 ' + fmtMoney(s.totalIn - s.totalOut) + ' 元</div>' +
+      '<div class="badge">' + s.txCount + ' 笔记录</div>' +
+    '</div>' +
+    '<div class="card"><h2>每月支出</h2><canvas id="yrBars"></canvas>' +
+      '<div class="chart-note">橙色是花得最多的月份；想看某月明细，回统计页切月份</div></div>' +
+    '<div class="card"><h2>分类占比</h2><canvas id="yrPie"></canvas><div id="yrCats"></div></div>' +
+    '<div class="card"><h2>Top 10 商家</h2>' +
+      '<table><tr><th>#</th><th>商家</th><th style="text-align:right">次数</th><th style="text-align:right">支出</th></tr>' +
+      (top10.length ? top10.map((p, i) =>
+        '<tr><td style="color:var(--muted)">' + (i + 1) + '</td><td>' + esc(p.payee) + '</td><td class="num">' + p.count + ' 次</td><td class="num">¥' + fmtMoney(p.total) + '</td></tr>'
+      ).join('') : '<tr><td colspan="4" class="empty">暂无</td></tr>') +
+      '</table></div>' +
+    '<div class="card"><h2>年度之最</h2>' +
+      (facts.length ? facts.map(f =>
+        '<div style="padding:9px 2px;border-top:1px solid var(--line)">' +
+          '<div style="font-size:11px;color:var(--muted)">' + esc(f.k) + '</div>' +
+          '<div style="font-size:14px;font-weight:600;margin-top:2px">' + esc(f.v) + '</div>' +
+        '</div>'
+      ).join('') : '<div class="empty">暂无</div>') +
+    '</div>' +
+    '<div class="foot">数据仅存本机 · 年度账单生成于 ' + todayISO() + '</div>';
+  ov.appendChild(wrap);
+
+  $('#yrClose').onclick = closeYearReport;
+  $('#yrSave').onclick = () => exportYearPoster(y);
+  $('#yrChips').onclick = (e) => {
+    const c = e.target.closest('.chip');
+    if (c && c.dataset.y) renderYearReport(c.dataset.y, years);
+  };
+
+  requestAnimationFrame(() => {
+    drawBars($('#yrBars'), s.months, { height: 200, showVals: true, colorFn: (x) => (s.maxMonth && x.label === s.maxMonth.label) ? '#f5a524' : '#5b9dff' });
+    drawPie($('#yrPie'), s.cats, { height: 220 });
+    $('#yrCats').innerHTML = s.cats.map(c => {
+      const pct = total > 0 ? (c.v / total * 100) : 0;
+      return '<div class="cb-row"><div class="cb-label">' + esc(c.label) + '</div>' +
+        '<div class="cb-bar"><div class="cb-in" style="width:' + pct.toFixed(1) + '%;background:' + c.color + '"></div></div>' +
+        '<div class="cb-val">¥' + fmtMoney(c.v) + ' · ' + Math.round(pct) + '%</div></div>';
+    }).join('');
+  });
+}
+
+/** 年度账单海报：手绘 canvas → 下载 PNG（数据不出本机） */
+function exportYearPoster(y) {
+  const s = yearStats(y);
+  if (!s.txCount) { toast(y + ' 年没有账目'); return; }
+  const W = 720, H = 1380;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const facts = yearFunFacts(s).slice(0, 7);
+  ctx.fillStyle = '#0f1419'; ctx.fillRect(0, 0, W, H);
+
+  // 标题
+  ctx.textAlign = 'center'; ctx.fillStyle = '#e7eef7'; ctx.font = 'bold 42px sans-serif';
+  ctx.fillText(y + ' 年度账单', W / 2, 92);
+  ctx.fillStyle = '#8b9bb0'; ctx.font = '18px sans-serif';
+  ctx.fillText('记账本 · 数据仅存本机', W / 2, 126);
+
+  // 总支出 + 三栏小数
+  ctx.fillStyle = '#8b9bb0'; ctx.font = '20px sans-serif';
+  ctx.fillText('年度支出（元）', W / 2, 200);
+  ctx.fillStyle = '#e7eef7'; ctx.font = 'bold 64px sans-serif';
+  ctx.fillText(fmtMoney(s.totalOut), W / 2, 272);
+  [['收入', fmtMoney(s.totalIn)], ['结余', fmtMoney(s.totalIn - s.totalOut)], ['记账', s.txCount + ' 笔']].forEach((c, i) => {
+    const cx = W * (i + 0.5) / 3;
+    ctx.fillStyle = '#8b9bb0'; ctx.font = '17px sans-serif';
+    ctx.fillText(c[0], cx, 332);
+    ctx.fillStyle = '#e7eef7'; ctx.font = 'bold 24px sans-serif';
+    ctx.fillText(c[1], cx, 366);
+  });
+
+  // 每月支出柱图
+  ctx.textAlign = 'left'; ctx.fillStyle = '#8b9bb0'; ctx.font = '18px sans-serif';
+  ctx.fillText('每月支出', 40, 436);
+  const bx0 = 40, by0 = 458, bw0 = W - 80, bh0 = 180;
+  const maxM = Math.max.apply(null, s.months.map(m => m.v).concat([100])) * 1.15;
+  const gap = 8, barW = (bw0 - gap * 11) / 12;
+  s.months.forEach((m, i) => {
+    const h = (m.v / maxM) * bh0;
+    const x = bx0 + i * (barW + gap);
+    const isMax = s.maxMonth && m.label === s.maxMonth.label;
+    ctx.fillStyle = isMax ? '#f5a524' : '#5b9dff';
+    ctx.fillRect(x, by0 + bh0 - Math.max(h, 2), barW, Math.max(h, 2));
+    ctx.fillStyle = '#8b9bb0'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(String(i + 1), x + barW / 2, by0 + bh0 + 18);
+    if (m.v > 0 && (isMax || (s.minMonth && m.label === s.minMonth.label))) {
+      ctx.fillStyle = '#e6edf5'; ctx.font = '11px sans-serif';
+      ctx.fillText(fmtMoney(m.v), x + barW / 2, by0 + bh0 - Math.max(h, 2) - 6);
+    }
+  });
+
+  // 分类 Top5
+  ctx.textAlign = 'left'; ctx.fillStyle = '#8b9bb0'; ctx.font = '18px sans-serif';
+  ctx.fillText('分类 Top5', 40, 706);
+  s.cats.slice(0, 5).forEach((c, i) => {
+    const ry = 732 + i * 42;
+    const pct = s.totalOut > 0 ? (c.v / s.totalOut * 100) : 0;
+    ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.fillRect(160, ry + 2, 320, 12);
+    ctx.fillStyle = c.color; ctx.fillRect(160, ry + 2, 320 * Math.min(pct / 100, 1), 12);
+    ctx.fillStyle = '#e7eef7'; ctx.font = '16px sans-serif';
+    ctx.fillText(c.label, 40, ry + 13);
+    ctx.fillStyle = '#8b9bb0'; ctx.font = '14px sans-serif';
+    ctx.fillText('¥' + fmtMoney(c.v) + ' · ' + Math.round(pct) + '%', 500, ry + 13);
+  });
+
+  // 年度之最
+  ctx.fillStyle = '#8b9bb0'; ctx.font = '18px sans-serif';
+  ctx.fillText('年度之最', 40, 1010);
+  facts.forEach((f, i) => {
+    const fy = 1042 + i * 38;
+    let v = f.v;
+    if (v.length > 26) v = v.slice(0, 25) + '…';
+    ctx.fillStyle = '#8b9bb0'; ctx.font = '15px sans-serif';
+    ctx.fillText(f.k, 40, fy);
+    ctx.fillStyle = '#e7eef7'; ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(v, W - 40, fy);
+    ctx.textAlign = 'left';
+  });
+
+  ctx.fillStyle = '#8b9bb0'; ctx.font = '15px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('记账本 Expense Tracker · 生成于 ' + todayISO(), W / 2, H - 30);
+
+  cv.toBlob(b => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = '年度账单-' + y + '.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('年度账单已存图');
+  }, 'image/png');
 }
 
 /* ---------- 设置 ---------- */

@@ -217,6 +217,22 @@
     </div>
     <p class="chart-note">可选功能，不开启就和以前一样纯本地。开启后账目只进你自己的<strong>私有仓库</strong>（别人看不到）；之后手机/电脑/任意网络打开网址都能看、数据自动保持一致——记账后自动上传，打开自动拉取。Token 只存本机，不进备份、不上云。</p>
 
+    <h2 style="margin-top:18px">提醒（横幅通知）</h2>
+    <div class="chart-note">到点弹横幅提醒你。系统允许通知时弹系统横幅（装到桌面后切到别的应用也可能收到）；不允许时在页面顶部显示横幅。提醒设置只存在本台设备，不同步。</div>
+    <label class="train-row" style="margin-top:10px"><input type="checkbox" id="remDaily"/> 每天提醒记账（当天记过就不提醒）</label>
+    <div class="grid g2" style="margin-top:6px">
+      <input type="time" id="remTime" value="21:00"/>
+      <button class="btn ghost" id="btnRemTest">发个测试横幅</button>
+    </div>
+    <label class="train-row" style="margin-top:10px"><input type="checkbox" id="remBudget"/> 本月预算用到 80% / 100% 时提醒</label>
+    <div class="chart-note" style="margin-top:12px">固定日子提醒（如还信用卡 / 交房租）：</div>
+    <div id="remFixedList" style="margin-top:6px"></div>
+    <div class="grid g2" style="margin-top:8px">
+      <input type="number" id="remFixedDay" min="1" max="31" placeholder="几号（1-31）"/>
+      <input type="text" id="remFixedText" maxlength="20" placeholder="提醒什么，如：还信用卡"/>
+    </div>
+    <button class="btn ghost" id="btnRemAdd" style="margin-top:8px">添加固定提醒</button>
+
     <h2 style="margin-top:18px">关于</h2>
     <div class="chart-note">记账本 v1 · 纯本地 PWA（云同步可选）· 账单解析与分类全部在浏览器内完成<br/>分类引擎：收款方记忆 → 关键词规则 → 金额/时间启发式</div>
   </div>
@@ -224,8 +240,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261127k"></script>
-<script src="parse.js?v=20261127k"></script>
-<script src="app.js?v=20261127k"></script>
+<script src="rules-seed.js?v=20261201a"></script>
+<script src="parse.js?v=20261201a"></script>
+<script src="app.js?v=20261201a"></script>
 </body>
 </html>

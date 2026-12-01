@@ -11,6 +11,8 @@ const LS_MAP = 'exp_map_v1';
 const LS_META = 'exp_meta_v1';
 const LS_SYNC = 'exp_sync_v1';
 const LS_SYNC_STATE = 'exp_sync_state_v1';
+const LS_REM = 'exp_rem_v1';
+const LS_REM_SHOWN = 'exp_rem_shown_v1';
 /* 云同步默认关闭：不开启就零外网请求、数据只存本机。
    开启后账目只进你自己的【私有】数据仓库（Expense-data），绝不进公开代码仓库。 */
 const SYNC_DEFAULT = {
@@ -1778,6 +1780,252 @@ canvas{width:100%;height:200px;display:block}
   });
 })();
 
+/* ---------- 提醒（横幅通知） ---------- */
+/* 提醒设置仅存本台设备（不进备份、不进云同步）。
+   系统允许通知时发系统横幅（装成 PWA 切到别的应用也可能收到）；
+   不允许/失败时回退到页面内顶部横幅。 */
+const REM_DEFAULT = { daily: false, time: '21:00', budget: false, fixed: [] };
+
+function loadRem() {
+  const r = loadLS(LS_REM, {}) || {};
+  return {
+    daily: !!r.daily,
+    time: /^\d{2}:\d{2}$/.test(r.time || '') ? r.time : '21:00',
+    budget: !!r.budget,
+    fixed: Array.isArray(r.fixed) ? r.fixed.filter(f => f && f.day && f.text) : []
+  };
+}
+function saveRem(r) { saveLS(LS_REM, r); scheduleDailyReminder(); }
+
+function loadRemShown() {
+  const s = loadLS(LS_REM_SHOWN, {}) || {};
+  // GC：只保留最近 40 天的去重记录
+  const cutoff = Date.now() - 40 * 86400000;
+  let changed = false;
+  Object.keys(s).forEach(d => {
+    const t = Date.parse(d + 'T12:00:00') || 0;
+    if (!t || t < cutoff) { delete s[d]; changed = true; }
+  });
+  if (changed) saveLS(LS_REM_SHOWN, s);
+  return s;
+}
+function saveRemShown(s) { saveLS(LS_REM_SHOWN, s); }
+
+/** 发一条提醒：优先系统横幅，不行就页面内顶部横幅 */
+function showRemind(title, body) {
+  const fallback = () => showRemindBanner(title, body);
+  try {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') { fallback(); return; }
+    const opts = { body: body, tag: 'exp-rem', icon: 'icon-96.png' };
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+      navigator.serviceWorker.ready
+        .then(reg => reg.showNotification(title, opts))
+        .catch(() => { try { new Notification(title, opts); } catch (e) { fallback(); } });
+    } else {
+      new Notification(title, opts);
+    }
+  } catch (e) { fallback(); }
+}
+
+/** 页面内顶部横幅（系统通知不可用时的兜底） */
+function showRemindBanner(title, body) {
+  let b = document.getElementById('remBanner');
+  if (b) b.remove();
+  b = document.createElement('div');
+  b.id = 'remBanner';
+  b.style.cssText = 'position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:12px;right:12px;z-index:9999;' +
+    'background:#1b2430;border:1px solid #2c3a4d;border-radius:12px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.45);';
+  const t1 = document.createElement('div');
+  t1.style.cssText = 'font-weight:600';
+  t1.textContent = title;
+  const t2 = document.createElement('div');
+  t2.style.cssText = 'margin-top:4px;font-size:13px;color:#8b9bb0';
+  t2.textContent = body;
+  const btn = document.createElement('button');
+  btn.className = 'btn ghost';
+  btn.style.cssText = 'margin-top:10px;width:auto;padding:8px 16px';
+  btn.textContent = '知道了';
+  btn.onclick = () => b.remove();
+  b.appendChild(t1); b.appendChild(t2); b.appendChild(btn);
+  document.body.appendChild(b);
+  b._t = setTimeout(() => { if (b.parentNode) b.remove(); }, 30000);
+}
+
+/** 每日「记账提醒」：当天没记账才提醒，一天最多一次 */
+function fireDailyReminder() {
+  const rem = loadRem();
+  if (!rem.daily) return;
+  const d = todayISO();
+  const shown = loadRemShown();
+  const s = shown[d] || {};
+  if (s.daily) return;
+  s.daily = true;
+  shown[d] = s;
+  saveRemShown(shown);
+  const hasTxToday = loadTx().some(t => t && t.date === d);
+  if (!hasTxToday) showRemind('记账提醒', '今天还没有记账哦，记一笔？');
+}
+
+/** 启动/回到页面/定时巡检：补发错过的每日提醒 + 预算与固定日子（全部一天一次去重） */
+function checkReminders() {
+  const rem = loadRem();
+  if (!rem.daily && !rem.budget && !rem.fixed.length) return;
+  const d = todayISO();
+  const shown = loadRemShown();
+  const s = shown[d] || {};
+  let changed = false;
+
+  // 每日记账：设定时间已过且当天没记过账 → 补发一次（页面关着错过定时也能提醒）
+  if (rem.daily && !s.daily) {
+    const p = (rem.time || '21:00').split(':').map(Number);
+    const now = new Date();
+    if (now.getHours() > p[0] || (now.getHours() === p[0] && now.getMinutes() >= p[1])) {
+      s.daily = true; changed = true;
+      const hasTxToday = loadTx().some(t => t && t.date === d);
+      if (!hasTxToday) showRemind('记账提醒', '今天还没有记账哦，记一笔？');
+    }
+  }
+
+  // 预算：本月支出达 80% / 100% 各提醒一天一次
+  if (rem.budget) {
+    const budget = budgetFor(thisMonth());
+    if (budget > 0) {
+      const spent = monthTx(thisMonth()).filter(t => t.direction === 'out').reduce((a, t) => a + t.amount, 0);
+      const pct = spent / budget * 100;
+      if (pct >= 100) {
+        if (!s.budget100) {
+          s.budget100 = true; s.budget80 = true; changed = true;
+          showRemind('预算提醒', '本月已超支：花了 ' + fmtMoney(spent) + ' / 预算 ' + fmtMoney(budget) + ' 元');
+        }
+      } else if (pct >= 80 && !s.budget80) {
+        s.budget80 = true; changed = true;
+        showRemind('预算提醒', '本月预算已用 ' + Math.round(pct) + '%（' + fmtMoney(spent) + ' / ' + fmtMoney(budget) + ' 元）');
+      }
+    }
+  }
+
+  // 固定日子：今天是几号就提醒几号的条目（同一天多条各自去重）
+  const day = new Date().getDate();
+  (rem.fixed || []).forEach(f => {
+    if (+f.day !== day) return;
+    s.fixedKeys = Array.isArray(s.fixedKeys) ? s.fixedKeys : [];
+    const key = f.day + '|' + f.text;
+    if (s.fixedKeys.indexOf(key) >= 0) return;
+    s.fixedKeys.push(key); changed = true;
+    showRemind('固定提醒', f.text);
+  });
+
+  if (changed) { shown[d] = s; saveRemShown(shown); }
+}
+
+/** 到点定时器：只管每日记账提醒（预算/固定日子靠巡检），到点后自动排下一次 */
+let _remTimer = null;
+function scheduleDailyReminder() {
+  clearTimeout(_remTimer);
+  const rem = loadRem();
+  if (!rem.daily) return;
+  const p = (rem.time || '21:00').split(':').map(Number);
+  const hh = isNaN(p[0]) ? 21 : p[0];
+  const mm = isNaN(p[1]) ? 0 : p[1];
+  const now = new Date();
+  const next = new Date();
+  next.setHours(hh, mm, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  _remTimer = setTimeout(() => {
+    fireDailyReminder();
+    scheduleDailyReminder();
+  }, next - now);
+}
+
+function askNotifyPermission() {
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission();
+  } catch (e) { /* 不支持就用页面内横幅 */ }
+}
+
+function renderRemFixedList() {
+  const box = $('#remFixedList');
+  if (!box) return;
+  const r = loadRem();
+  box.innerHTML = '';
+  if (!r.fixed.length) {
+    box.innerHTML = '<div class="chart-note">还没有固定提醒</div>';
+    return;
+  }
+  r.fixed.forEach((f, i) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:6px';
+    const txt = document.createElement('span');
+    txt.style.cssText = 'flex:1;font-size:13px';
+    txt.textContent = '每月 ' + f.day + ' 号 · ' + f.text;
+    const del = document.createElement('button');
+    del.className = 'btn ghost danger';
+    del.style.cssText = 'width:auto;padding:6px 12px';
+    del.textContent = '删';
+    del.onclick = () => {
+      const rr = loadRem();
+      rr.fixed.splice(i, 1);
+      saveRem(rr);
+      renderRemFixedList();
+      toast('已删除固定提醒');
+    };
+    row.appendChild(txt); row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+
+/** 提醒系统初始化：设置页接线 + 定时/巡检启动 */
+function initReminders() {
+  const rem = loadRem();
+  $('#remDaily').checked = rem.daily;
+  $('#remTime').value = rem.time;
+  $('#remBudget').checked = rem.budget;
+  renderRemFixedList();
+
+  const persist = () => saveRem({
+    daily: $('#remDaily').checked,
+    time: $('#remTime').value || '21:00',
+    budget: $('#remBudget').checked,
+    fixed: loadRem().fixed
+  });
+  $('#remDaily').onchange = () => {
+    persist();
+    if ($('#remDaily').checked) askNotifyPermission();
+    toast($('#remDaily').checked ? '已开启每日记账提醒' : '已关闭每日记账提醒');
+  };
+  $('#remTime').onchange = () => {
+    persist();
+    toast('提醒时间已改为 ' + ($('#remTime').value || '21:00'));
+  };
+  $('#remBudget').onchange = () => {
+    persist();
+    toast($('#remBudget').checked ? '已开启预算提醒' : '已关闭预算提醒');
+  };
+  $('#btnRemTest').onclick = () => {
+    askNotifyPermission(); // 点击手势内请求通知权限
+    showRemind('测试横幅', '这是测试提醒。系统允许通知就弹系统横幅，否则显示这个页面内横幅。');
+  };
+  $('#btnRemAdd').onclick = () => {
+    const day = parseInt($('#remFixedDay').value, 10);
+    const text = ($('#remFixedText').value || '').trim();
+    if (!day || day < 1 || day > 31) { toast('请输入 1-31 的日子'); return; }
+    if (!text) { toast('请输入提醒内容'); return; }
+    const r = loadRem();
+    r.fixed.push({ day: day, text: text.slice(0, 20) });
+    saveRem(r);
+    $('#remFixedDay').value = '';
+    $('#remFixedText').value = '';
+    renderRemFixedList();
+    toast('已添加：每月 ' + day + ' 号提醒');
+  };
+
+  scheduleDailyReminder();
+  checkReminders();
+  // 页面切回来 / 每 5 分钟巡检：兜住页面一直开着错过定时、或刚导入账单就超预算的情况
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
+  setInterval(checkReminders, 5 * 60000);
+}
+
 /* ---------- 启动 ---------- */
 (function boot() {
   gcDeletes();
@@ -1788,6 +2036,7 @@ canvas{width:100%;height:200px;display:block}
   initImport();
   initStats();
   initSettings();
+  initReminders();
   renderList();
   startSyncLoop(); // 仅在开启同步时才连网（默认关闭 = 零外网请求）
 })();

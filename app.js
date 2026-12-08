@@ -978,36 +978,37 @@ function renderFinAdvice(ym, out, total, totalIn) {
   const want = ['购物', '娱乐', '人情往来', '教育学习', '其他'].reduce((s, c) => s + (catSum[c] || 0), 0);
 
   if (base > 0) {
-    baseEl.textContent = '按' + baseLabel + ' ' + fmtMoney(Math.round(base)) + ' 元计算（50/30/20 基准）';
+    baseEl.textContent = '按' + baseLabel + ' ' + fmtMoney(Math.round(base)) + ' 元计算';
     const rows = [
-      { label: '餐饮（吃饭）', v: food, max: 30, note: '建议 ≤30%' },
-      { label: '交通', v: transport, max: 10, note: '建议 ≤10%' },
-      { label: '娱乐（含游戏充值）', v: fun, max: 10, note: '建议 ≤10%' },
-      { label: '必要支出合计', v: need, max: 50, note: '建议 ≤50%（房租/吃饭/交通等）' },
-      { label: '想要支出合计', v: want, max: 30, note: '建议 ≤30%（购物/娱乐/人情等）' }
+      { label: '餐饮', v: food, max: 30 },
+      { label: '交通', v: transport, max: 10 },
+      { label: '娱乐（含游戏）', v: fun, max: 10 },
+      { label: '必要支出合计', v: need, max: 50 },
+      { label: '想要支出合计', v: want, max: 30 }
     ];
     box.innerHTML = rows.map(r => {
       const pct = r.v / base * 100;
       const over = pct > r.max;
-      return '<div class="cb-row">' +
-        '<div class="cb-label">' + r.label + '</div>' +
-        '<div class="cb-bar"><div class="cb-in" style="width:' + Math.min(100, pct).toFixed(1) + '%;background:' + (over ? '#e5534b' : '#3fb950') + '"></div></div>' +
-        '<div class="cb-val">' + fmtMoney(r.v) + ' · ' + pct.toFixed(1) + '% · ' + r.note + '</div>' +
+      return '<div class="fin-row">' +
+        '<div class="fin-top"><span class="fin-label">' + r.label + '<em>建议 ≤' + r.max + '%</em></span>' +
+        '<span class="fin-val ' + (over ? 'bad' : 'ok') + '">' + pct.toFixed(1) + '% · ' + fmtMoney(r.v) + ' 元</span></div>' +
+        '<div class="fin-bar"><div class="fin-in ' + (over ? 'bad' : 'ok') + '" style="width:' + Math.min(100, pct / r.max * 100).toFixed(1) + '%"></div></div>' +
         '</div>';
     }).join('');
     const save = Math.round(base * 0.2);
-    saveEl.textContent = '建议每月定存 ' + fmtMoney(save) + ' 元（收入的 20%）：先攒 3–6 个月开支的应急金（约 ' +
-      fmtMoney(Math.round(total * 3)) + '–' + fmtMoney(Math.round(total * 6)) + ' 元），剩下的再考虑稳健理财。游戏充值从「娱乐」里出，别超过每月 ' +
-      fmtMoney(Math.round(base * 0.05)) + ' 元（收入 5%）比较稳。';
+    saveEl.innerHTML =
+      '<div>💰 每月建议定存 <b>' + fmtMoney(save) + '</b> 元（收入的 20%）</div>' +
+      '<div>🛟 应急金先攒 <b>' + fmtMoney(Math.round(total * 3)) + '–' + fmtMoney(Math.round(total * 6)) + '</b> 元（3–6 个月开支）</div>' +
+      '<div>🎮 游戏充值建议 <b>≤' + fmtMoney(Math.round(base * 0.05)) + '</b> 元/月（收入的 5%）</div>';
   } else {
-    baseEl.textContent = '没找到收入记录（在「记一笔」里记一笔工资，就能给出按收入的分配建议）';
+    baseEl.textContent = '没找到收入记录（记一笔工资就能给出按收入的分配建议）';
     const pct = total ? food / total * 100 : 0;
-    box.innerHTML = '<div class="cb-row">' +
-      '<div class="cb-label">餐饮占支出</div>' +
-      '<div class="cb-bar"><div class="cb-in" style="width:' + Math.min(100, pct).toFixed(1) + '%;background:' + (pct > 30 ? '#e5534b' : '#3fb950') + '"></div></div>' +
-      '<div class="cb-val">' + fmtMoney(food) + ' · ' + pct.toFixed(1) + '% · 恩格尔系数 &lt;30% 为富裕</div>' +
+    box.innerHTML = '<div class="fin-row">' +
+      '<div class="fin-top"><span class="fin-label">餐饮占支出<em>恩格尔系数 &lt;30% 为富裕</em></span>' +
+      '<span class="fin-val ' + (pct > 30 ? 'bad' : 'ok') + '">' + pct.toFixed(1) + '% · ' + fmtMoney(food) + ' 元</span></div>' +
+      '<div class="fin-bar"><div class="fin-in ' + (pct > 30 ? 'bad' : 'ok') + '" style="width:' + Math.min(100, pct / 30 * 100).toFixed(1) + '%"></div></div>' +
       '</div>';
-    saveEl.textContent = '';
+    saveEl.innerHTML = '';
   }
 }
 
@@ -1017,6 +1018,11 @@ function initStats() {
   $('#stNext').onclick = () => { $('#stMonth').value = monthShift($('#stMonth').value, 1); renderStats(); };
   $('#stMonth').onchange = renderStats;
   $('#btnYear').onclick = () => openYearReport();
+  $('#btnFin').onclick = () => {
+    const card = $('#finCard');
+    card.hidden = !card.hidden;
+    $('#btnFin').textContent = card.hidden ? '💡 理财分配建议' : '💡 收起建议';
+  };
 }
 
 /* ---------- 年度账单 ---------- */
@@ -2041,6 +2047,17 @@ canvas{width:100%;height:200px;display:block}
 .cb-bar{flex:1;height:10px;background:rgba(255,255,255,.07);border-radius:999px;overflow:hidden}
 .cb-in{height:100%;border-radius:999px}
 .cb-val{width:86px;text-align:right;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.fin-row{margin-bottom:14px}
+.fin-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
+.fin-label{font-size:13px;font-weight:600}
+.fin-label em{font-style:normal;font-size:11px;font-weight:400;color:var(--muted);margin-left:6px}
+.fin-val{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fin-val.ok{color:var(--ok)} .fin-val.bad{color:var(--bad)}
+.fin-bar{height:8px;background:rgba(255,255,255,.07);border-radius:999px;overflow:hidden}
+.fin-in{height:100%;border-radius:999px;transition:width .3s}
+.fin-in.ok{background:linear-gradient(90deg,#2ea043,#3fb950)} .fin-in.bad{background:linear-gradient(90deg,#c93c37,#e5534b)}
+.fin-tip{margin:14px 0 10px;padding:12px 14px;background:rgba(91,157,255,.08);border:1px solid rgba(91,157,255,.18);border-radius:12px;font-size:13px;line-height:2.1}
+.fin-tip b{color:#5b9dff;font-variant-numeric:tabular-nums}
 `;
   const st = document.createElement('style');
   st.textContent = css;

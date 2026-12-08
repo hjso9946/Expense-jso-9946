@@ -499,6 +499,14 @@ function heuristicSuggest(t) {
   if (t.direction === 'in') {
     return { category: '人情往来', reason: '收入/退款行', confidence: 'low' };
   }
+  // 腾讯小额充值（¥1/¥6 这类）→ 大概率游戏充值
+  if (/腾讯|QQ/i.test(payee) && amt > 0 && amt <= 10) {
+    return { category: '娱乐', reason: '腾讯小额充值（≤¥10），大概率游戏充值', confidence: 'med' };
+  }
+  // App Store 充值 → 大概率流向游戏/会员
+  if (/app\s*store|apple\.com\/bill/i.test(payee) && amt > 0 && amt <= 200) {
+    return { category: '娱乐', reason: 'App Store 充值，大概率流向游戏/会员', confidence: 'med' };
+  }
   // 整数金额 + 个人收款方 → 红包/转账
   if (personalLike && amt >= 50 && amt % 100 === 0 && amt <= 2000) {
     return { category: '人情往来', reason: '整数金额转给个人，像红包/转账', confidence: 'low' };

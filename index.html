@@ -137,6 +137,7 @@
     </div>
     <div class="prog"><div class="prog-in" id="stProg"></div></div>
     <div class="chart-note" id="stProgNote"></div>
+    <div class="chart-note" id="stForecast"></div>
     <button class="btn ghost" id="btnYear" style="margin:12px 0 2px">📊 年度账单</button>
 
     <div class="card" style="margin-top:14px">
@@ -162,6 +163,14 @@
         <tr><th>月份</th><th style="text-align:right">支出</th><th style="text-align:right">收入</th><th style="text-align:right">环比</th></tr>
         <tbody id="momBody"></tbody>
       </table>
+    </div>
+
+    <div class="card">
+      <h2>理财分配建议</h2>
+      <div class="chart-note" id="finBase"></div>
+      <div id="finAdvice"></div>
+      <div class="chart-note" id="finSave"></div>
+      <div class="chart-note">参考基准：50/30/20 法则（50% 必要 / 30% 想要 / 20% 储蓄）、恩格尔系数（食品占支出 &lt;30% 为富裕）。仅供参考，按自己的情况调整。</div>
     </div>
   </div>
 
@@ -241,8 +250,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261201b"></script>
-<script src="parse.js?v=20261201b"></script>
-<script src="app.js?v=20261201b"></script>
+<script src="rules-seed.js?v=20261208a"></script>
+<script src="parse.js?v=20261208a"></script>
+<script src="app.js?v=20261208a"></script>
 </body>
 </html>

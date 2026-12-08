@@ -859,6 +859,30 @@ function renderStats() {
     note.textContent = '未设置预算（设置里可设）';
   }
 
+  // 现金流预测（当月未过完时按最近花钱速度推算月底）
+  const fc = $('#stForecast');
+  if (ym === today.slice(0, 7) && daysPassed < dim) {
+    let histOut = 0, histDays = 0;
+    for (let k = 1; k <= 3; k++) {
+      const m = monthShift(ym, -k);
+      const mo = monthTx(m).filter(t => t.direction === 'out' &&
+        (stSource === 'all' || t.source === stSource)).reduce((s, t) => s + t.amount, 0);
+      histOut += mo;
+      histDays += daysInMonth(m);
+    }
+    const pace = histDays ? histOut / histDays : avg;
+    const proj = total + pace * (dim - daysPassed);
+    let msg = '现金流预测：按最近 ' + (histDays ? '3 个月' : '本月') + '的花钱速度，月底预计花 ' +
+      fmtMoney(Math.round(proj)) + ' 元（已花 ' + fmtMoney(total) + '，剩 ' + (dim - daysPassed) + ' 天）';
+    if (budget > 0) {
+      msg += proj > budget ? (' · 预计超预算 ' + fmtMoney(Math.round(proj - budget)) + ' 元')
+        : (' · 预计在预算内（余 ' + fmtMoney(Math.round(budget - proj)) + ' 元）');
+    }
+    fc.textContent = msg;
+  } else {
+    fc.textContent = '';
+  }
+
   // 每日支出柱状图
   const daily = [];
   for (let d = 1; d <= dim; d++) {
@@ -923,6 +947,68 @@ function renderStats() {
     return '<tr class="' + cls + '"><td>' + r.m + '</td><td class="num">' + fmtMoney(r.out) +
       '</td><td class="num">' + (r.inc ? fmtMoney(r.inc) : '—') + '</td><td class="num">' + mom + '</td></tr>';
   }).join('');
+
+  renderFinAdvice(ym, out, total, totalIn);
+}
+
+/* ---------- 理财分配建议（50/30/20 + 恩格尔系数，纯本地参考） ---------- */
+function renderFinAdvice(ym, out, total, totalIn) {
+  const box = $('#finAdvice');
+  const baseEl = $('#finBase');
+  const saveEl = $('#finSave');
+  if (!box) return;
+
+  // 收入基数：本月收入；没有就用近 3 月平均收入
+  let base = totalIn, baseLabel = '本月收入';
+  if (!base) {
+    let sum = 0, n = 0;
+    for (let k = 1; k <= 3; k++) {
+      const mi = monthTx(monthShift(ym, -k)).filter(t => t.direction === 'in').reduce((s, t) => s + t.amount, 0);
+      if (mi > 0) { sum += mi; n++; }
+    }
+    if (n) { base = sum / n; baseLabel = '近 ' + n + ' 个月平均收入'; }
+  }
+
+  const catSum = {};
+  out.forEach(t => { const c = t.category || '其他'; catSum[c] = (catSum[c] || 0) + t.amount; });
+  const food = catSum['餐饮'] || 0;
+  const transport = catSum['交通'] || 0;
+  const fun = catSum['娱乐'] || 0;
+  const need = ['餐饮', '居家', '交通', '通讯', '医疗健康'].reduce((s, c) => s + (catSum[c] || 0), 0);
+  const want = ['购物', '娱乐', '人情往来', '教育学习', '其他'].reduce((s, c) => s + (catSum[c] || 0), 0);
+
+  if (base > 0) {
+    baseEl.textContent = '按' + baseLabel + ' ' + fmtMoney(Math.round(base)) + ' 元计算（50/30/20 基准）';
+    const rows = [
+      { label: '餐饮（吃饭）', v: food, max: 30, note: '建议 ≤30%' },
+      { label: '交通', v: transport, max: 10, note: '建议 ≤10%' },
+      { label: '娱乐（含游戏充值）', v: fun, max: 10, note: '建议 ≤10%' },
+      { label: '必要支出合计', v: need, max: 50, note: '建议 ≤50%（房租/吃饭/交通等）' },
+      { label: '想要支出合计', v: want, max: 30, note: '建议 ≤30%（购物/娱乐/人情等）' }
+    ];
+    box.innerHTML = rows.map(r => {
+      const pct = r.v / base * 100;
+      const over = pct > r.max;
+      return '<div class="cb-row">' +
+        '<div class="cb-label">' + r.label + '</div>' +
+        '<div class="cb-bar"><div class="cb-in" style="width:' + Math.min(100, pct).toFixed(1) + '%;background:' + (over ? '#e5534b' : '#3fb950') + '"></div></div>' +
+        '<div class="cb-val">' + fmtMoney(r.v) + ' · ' + pct.toFixed(1) + '% · ' + r.note + '</div>' +
+        '</div>';
+    }).join('');
+    const save = Math.round(base * 0.2);
+    saveEl.textContent = '建议每月定存 ' + fmtMoney(save) + ' 元（收入的 20%）：先攒 3–6 个月开支的应急金（约 ' +
+      fmtMoney(Math.round(total * 3)) + '–' + fmtMoney(Math.round(total * 6)) + ' 元），剩下的再考虑稳健理财。游戏充值从「娱乐」里出，别超过每月 ' +
+      fmtMoney(Math.round(base * 0.05)) + ' 元（收入 5%）比较稳。';
+  } else {
+    baseEl.textContent = '没找到收入记录（在「记一笔」里记一笔工资，就能给出按收入的分配建议）';
+    const pct = total ? food / total * 100 : 0;
+    box.innerHTML = '<div class="cb-row">' +
+      '<div class="cb-label">餐饮占支出</div>' +
+      '<div class="cb-bar"><div class="cb-in" style="width:' + Math.min(100, pct).toFixed(1) + '%;background:' + (pct > 30 ? '#e5534b' : '#3fb950') + '"></div></div>' +
+      '<div class="cb-val">' + fmtMoney(food) + ' · ' + pct.toFixed(1) + '% · 恩格尔系数 &lt;30% 为富裕</div>' +
+      '</div>';
+    saveEl.textContent = '';
+  }
 }
 
 function initStats() {

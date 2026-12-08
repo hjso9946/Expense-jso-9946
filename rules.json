@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "updated": "2026-11-27",
+  "version": 3,
+  "updated": "2026-12-01",
   "keywords": [
     {
       "kw": "美团",
@@ -146,6 +146,31 @@
       "kw": "米哈游",
       "category": "娱乐",
       "sub": "游戏"
+    },
+    {
+      "kw": "App Store",
+      "category": "娱乐",
+      "sub": "游戏充值"
+    },
+    {
+      "kw": "Apple.com/bill",
+      "category": "娱乐",
+      "sub": "游戏充值"
+    },
+    {
+      "kw": "APPLE.COM/BILL",
+      "category": "娱乐",
+      "sub": "游戏充值"
+    },
+    {
+      "kw": "腾讯充值",
+      "category": "娱乐",
+      "sub": "游戏充值"
+    },
+    {
+      "kw": "Q币",
+      "category": "娱乐",
+      "sub": "游戏充值"
     },
     {
       "kw": "bilibili",

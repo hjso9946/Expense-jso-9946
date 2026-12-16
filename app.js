@@ -172,7 +172,7 @@ function initTabs() {
     if (btn.dataset.t === 'list') renderList();
     if (btn.dataset.t === 'queue') renderQueue();
     if (btn.dataset.t === 'stats') renderStats();
-    if (btn.dataset.t === 'game') renderGame();
+    if (btn.dataset.t === 'game') { gmView = 'games'; renderGame(); }
     if (btn.dataset.t === 'add' && !editingId) resetForm();
   });
 }
@@ -2482,41 +2482,68 @@ function gmRuleText(r) {
   return '代充规则：' + (parts.join(' · ') || '无');
 }
 function gmTotals(entries) {
-  let netCash = 0, gotTotal = 0, nCharge = 0, nGain = 0, nTrade = 0;
+  let netCash = 0, gotTotal = 0, charged = 0, used = 0, nCharge = 0, nGain = 0, nTrade = 0, nUse = 0;
   entries.forEach(e => {
-    if (e.kind === 'charge') { netCash += e.paid; gotTotal += e.got; nCharge++; }
+    if (e.kind === 'charge') { netCash += e.paid; gotTotal += e.got; charged += e.paid; nCharge++; }
     else if (e.kind === 'gain') { if (e.gainType === 'cash') netCash -= e.amount; else gotTotal += e.amount; nGain++; }
     else if (e.kind === 'trade') { if (e.tradeType === 'buy') netCash += e.amount; else netCash -= e.amount; nTrade++; }
+    else if (e.kind === 'use') { used += e.amount; nUse++; }
   });
-  return { netCash: Math.round(netCash * 100) / 100, gotTotal: Math.round(gotTotal * 100) / 100, nCharge, nGain, nTrade };
+  return { netCash: Math.round(netCash * 100) / 100, gotTotal: Math.round(gotTotal * 100) / 100,
+    charged: Math.round(charged * 100) / 100, used: Math.round(used * 100) / 100,
+    remain: Math.round((gotTotal - used) * 100) / 100, nCharge, nGain, nTrade, nUse };
 }
+
+let gmView = 'games'; // 'games' 选择游戏 | 'detail' 游戏详情
 
 function renderGame() {
   const g = loadGame();
   const gm = gmCurGame(g);
+
+  $('#gmViewGames').hidden = gmView !== 'games';
+  $('#gmViewDetail').hidden = gmView !== 'detail';
+
+  if (gmView === 'games') {
+    // 游戏卡片（汇总跨全部账号）
+    $('#gmGameCards').innerHTML = g.games.map(x => {
+      const t = gmTotals(g.entries.filter(e => e.gameId === x.id));
+      return '<div class="card" data-open="' + x.id + '" style="margin-bottom:10px;cursor:pointer">' +
+        '<div style="display:flex;align-items:center;gap:8px">' +
+        '<b style="flex:1;font-size:15px">' + esc(x.name) + '</b>' +
+        '<button class="chip" data-grename="' + x.id + '" title="改名">✎</button></div>' +
+        '<div class="gm-sub">剩余 ' + fmtMoney(t.remain * 10) + ' 点券 · ' + (t.gotTotal > 0 ? gmRateText(t.netCash / t.gotTotal) : '—') + '</div>' +
+        '<div class="gm-sub">累计充值 ' + fmtMoney(t.charged) + ' 元</div></div>';
+    }).join('');
+    $all('#gmGameCards [data-open]').forEach(el => el.onclick = (ev) => {
+      if (ev.target.closest('[data-grename]')) return;
+      const gg = loadGame(); gg.selectedGame = el.dataset.open; saveGame(gg); gmView = 'detail'; renderGame();
+    });
+    $all('#gmGameCards [data-grename]').forEach(b => b.onclick = (ev) => {
+      ev.stopPropagation();
+      const gg = loadGame(); const gm2 = gg.games.find(x => x.id === b.dataset.grename);
+      const name = prompt('游戏名', gm2 ? gm2.name : '');
+      if (gm2 && name && name.trim()) { gm2.name = name.trim().slice(0, 12); saveGame(gg); renderGame(); toast('已改名'); }
+    });
+    return;
+  }
+
+  // —— 游戏详情 ——
   const acct = gmCurAcct(gm);
   const scopeEntries = g.entries.filter(e => e.gameId === gm.id && (!acct || e.accountId === acct.id));
   const t = gmTotals(scopeEntries);
 
-  // 顶部：当前（游戏·账号）的平均折扣与净投入
-  $('#gmRate').textContent = (t.gotTotal > 0 && t.netCash > 0) ? (Math.round(t.netCash / t.gotTotal * 1000) / 10).toString() : '—';
-  $('#gmSub').textContent = '净投入 ' + fmtMoney(t.netCash) + ' 元 · 到手标价 ' + fmtMoney(t.gotTotal) + ' 元';
-  $('#gmBadge').textContent = '记到：' + gm.name + ' · ' + (acct ? acct.name : '全部账号') +
-    ((t.nCharge || t.nGain || t.nTrade) ? '（充 ' + t.nCharge + ' · 回血 ' + t.nGain + ' · 交易 ' + t.nTrade + '）' : '');
+  // 顶部：剩余点券 / 累计充值 / 净投入 / 总折扣
+  $('#gmTitle').textContent = gm.name + ' · ' + (acct ? acct.name : '全部账号');
+  $('#gmRemain').textContent = fmtMoney(t.remain * 10);
+  $('#gmRemainSub').textContent = '标价 ' + fmtMoney(t.remain) + ' 元' + (t.remain < 0 ? ' · 有到手没记？补一笔充值/回血' : '');
+  $('#gmSub2').textContent = '累计充值 ' + fmtMoney(t.charged) + ' 元 · 净投入 ' + fmtMoney(t.netCash) + ' 元';
+  $('#gmBadge').textContent = t.gotTotal > 0 ? '总折扣 ' + gmRateText(t.netCash / t.gotTotal) : '记一笔充值，折扣自动算';
 
-  // 选择条：游戏 chips + 账号 chips
-  $('#gmGameChips').innerHTML = g.games.map(x =>
-    '<button class="chip' + (x.id === gm.id ? ' on' : '') + '" data-g="' + x.id + '">' + esc(x.name) + '</button>'
-  ).join('') + '<button class="chip" data-rename="game" title="改名">✎</button>';
-  $all('#gmGameChips button[data-g]').forEach(b => b.onclick = () => {
-    const gg = loadGame(); gg.selectedGame = b.dataset.g; saveGame(gg); renderGame();
-  });
-  $all('#gmGameChips button[data-rename]').forEach(b => b.onclick = () => {
-    const gg = loadGame(); const gm2 = gmCurGame(gg);
-    const name = prompt('游戏名', gm2.name);
-    if (name && name.trim()) { gm2.name = name.trim().slice(0, 12); saveGame(gg); renderGame(); toast('已改名'); }
-  });
+  // 角落账号下拉（记住上次选择）
+  $('#gmAcctSel').innerHTML = '<option value="all"' + (!acct ? ' selected' : '') + '>全部</option>' +
+    gm.accounts.map(a => '<option value="' + a.id + '"' + (acct && acct.id === a.id ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('');
 
+  // 账号管理 chips（折叠区，改名/删除）
   $('#gmAcctChips').innerHTML =
     '<button class="chip' + (!acct ? ' on' : '') + '" data-a="all">全部</button>' +
     gm.accounts.map(a => '<button class="chip' + (acct && acct.id === a.id ? ' on' : '') + '" data-a="' + a.id + '">' + esc(a.name) +
@@ -2621,6 +2648,12 @@ function renderGame() {
           '<div class="gm-amt' + (e.tradeType === 'sell' ? ' in' : '') + '">' + (e.tradeType === 'buy' ? '成本 ' : '回血 ') + fmtMoney(e.amount) + '</div>' +
           '<button class="del" data-gm="' + e.id + '">×</button></div>';
       }
+      if (e.kind === 'use') {
+        return '<div class="gm-row"><div class="gm-main"><div>用掉点券' + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
+          '<div class="gm-sub">' + (e.date || '') + who + '</div></div>' +
+          '<div class="gm-amt">−' + fmtMoney(e.amount) + '</div>' +
+          '<button class="del" data-gm="' + e.id + '">×</button></div>';
+      }
       return '<div class="gm-row"><div class="gm-main"><div>' + (e.gainType === 'cash' ? '回血·卖成现金' : '回血·卖成绑定点券') + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
         '<div class="gm-sub">' + (e.date || '') + who + '</div></div>' +
         '<div class="gm-amt in">+' + fmtMoney(e.amount) + '</div>' +
@@ -2709,8 +2742,40 @@ function initGame() {
     g.selectedGame = game.id;
     saveGame(g);
     $('#gmNewGameName').value = '';
+    gmView = 'detail'; // 加完直接进新游戏详情
     renderGame();
     toast('已添加「' + game.name + '」，模板已复制，改改数值就能用');
+  };
+
+  // 两层视图：返回 / 角落账号切换 / 表单开合
+  $('#gmBack').onclick = () => { gmView = 'games'; renderGame(); };
+  $('#gmAcctSel').onchange = () => {
+    const g = loadGame(); const gm = gmCurGame(g);
+    gm.sel = $('#gmAcctSel').value; saveGame(g); renderGame();
+  };
+  $('#gmAcctNew').onclick = () => {
+    const g = loadGame(); const gm = gmCurGame(g);
+    const name = prompt('新账号名', '');
+    if (name && name.trim()) {
+      const a = { id: uid('ga'), name: name.trim().slice(0, 12) };
+      gm.accounts.push(a); gm.sel = a.id;
+      saveGame(g); renderGame(); toast('已添加账号「' + a.name + '」');
+    }
+  };
+  $('#gmChargeToggle').onclick = () => {
+    const f = $('#gmChargeForm');
+    f.hidden = !f.hidden;
+    $('#gmUseForm').hidden = true;
+    $('#gmChargeToggle').classList.toggle('ghost', !f.hidden ? false : true);
+    $('#gmUseToggle').classList.add('ghost');
+    if (!f.hidden) { $('#gmArrival').value = gmNowInput(); gmPreview(); }
+  };
+  $('#gmUseToggle').onclick = () => {
+    const f = $('#gmUseForm');
+    f.hidden = !f.hidden;
+    $('#gmChargeForm').hidden = true;
+    $('#gmUseToggle').classList.toggle('ghost', !f.hidden ? false : true);
+    $('#gmChargeToggle').classList.add('ghost');
   };
 
   // 新账号
@@ -2791,6 +2856,24 @@ function initGame() {
     $('#gmTradeAmt').value = ''; $('#gmTradeNote').value = '';
     renderGame();
     toast('账号交易已记');
+  };
+
+  // 用掉点券（只减剩余，不进净投入/折扣）
+  $('#gmUseAdd').onclick = () => {
+    const g = loadGame(); const gm = gmCurGame(g);
+    const acct = gmRecordAcct(gm);
+    if (!acct) { toast('先添加账号'); return; }
+    const amt = parseFloat($('#gmUseAmt').value) || 0;
+    if (amt <= 0) { toast('填面值'); return; }
+    g.entries.push({
+      id: uid('ge'), kind: 'use', gameId: gm.id, accountId: acct.id, accountName: acct.name,
+      amount: Math.round(amt * 100) / 100, note: ($('#gmUseNote').value || '').trim(),
+      date: todayISO(), createdAt: Date.now()
+    });
+    saveGame(g);
+    $('#gmUseAmt').value = ''; $('#gmUseNote').value = '';
+    renderGame();
+    toast('已记用掉点券');
   };
 
   // 添加渠道（作用于当前游戏）

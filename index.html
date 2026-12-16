@@ -180,110 +180,140 @@
 
   <!-- ============ 游戏（氪金计算器） ============ -->
   <div class="card tab-pane" id="tab-game" hidden>
-    <div class="hero">
-      <div class="date">当前点券平均折扣</div>
-      <div class="kcal-big"><span id="gmRate">—</span><em>折</em></div>
-      <div class="kcal-sub" id="gmSub">净投入 0 元 · 到手标价 0 元</div>
-      <div class="badge" id="gmBadge">记一笔充值，折扣自动算</div>
-    </div>
 
-    <div class="card">
-      <h2>游戏 / 账号</h2>
-      <div class="chips" id="gmGameChips" style="margin-bottom:8px"></div>
-      <div class="chips" id="gmAcctChips" style="margin-bottom:10px"></div>
-      <div class="grid g2">
+    <!-- 视图一：选择游戏 -->
+    <div id="gmViewGames">
+      <h2>选择游戏</h2>
+      <div id="gmGameCards"></div>
+      <div class="grid g2" style="margin-top:10px">
         <input type="text" id="gmNewGameName" placeholder="新游戏名，如：万象棋"/>
-        <button class="btn ghost" id="gmGameAdd">添加游戏</button>
+        <button class="btn ghost" id="gmGameAdd">＋ 添加游戏</button>
       </div>
-      <div class="grid g2" style="margin-top:8px">
-        <input type="text" id="gmNewAcctName" placeholder="新账号名，如：小号"/>
-        <button class="btn ghost" id="gmAcctAdd">添加账号</button>
-      </div>
-      <div class="chart-note">新游戏自动复制当前游戏的渠道和返利做模板，改改数值就能用。✎ 改名，✕ 删账号（旧流水保留）。</div>
+      <div class="chart-note">点卡片进入游戏详情。新游戏自动复制当前游戏的渠道和返利做模板，改改数值就能用。</div>
     </div>
 
-    <div class="card" id="gmQbBox" hidden>
-      <h2>代充档位（Q币 / 点券）</h2>
-      <div id="gmQbInfo" style="font-size:13px;line-height:2"></div>
-    </div>
+    <!-- 视图二：游戏详情 -->
+    <div id="gmViewDetail" hidden>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+        <button class="btn ghost" id="gmBack">← 选择游戏</button>
+        <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
+          <select id="gmAcctSel"></select>
+          <button class="btn ghost" id="gmAcctNew" title="新建账号">＋账号</button>
+        </span>
+      </div>
 
-    <div class="card">
-      <h2>记一笔充值</h2>
+      <div class="hero">
+        <div class="date" id="gmTitle">—</div>
+        <div class="kcal-big"><span id="gmRemain">0</span><em>点券</em></div>
+        <div class="kcal-sub" id="gmRemainSub">标价 0 元</div>
+        <div class="kcal-sub" id="gmSub2">累计充值 0 元 · 净投入 0 元</div>
+        <div class="badge" id="gmBadge">记一笔充值，折扣自动算</div>
+      </div>
       <div class="chart-note" id="gmScope">记到：—</div>
-      <div class="grid g2">
-        <div class="field"><label>面值（元标价）</label><input type="number" id="gmFace" step="1" placeholder="如 150"/></div>
-        <div class="field"><label>渠道</label><select id="gmChan"></select></div>
-      </div>
-      <div class="field">
-        <label>实际到账时间（Q币冷却从这算）</label>
-        <input type="datetime-local" id="gmArrival"/>
-      </div>
-      <label>这次用到的返利选项（可多选）</label>
-      <div id="gmBonusBox" style="margin:6px 0 10px"></div>
-      <div class="chart-note" id="gmPreview">实付 — · 到手 —</div>
-      <div class="chart-note">面值按元标价算：点券数 ÷10 = 元标价（1500 点券填 150）</div>
-      <button class="btn" id="gmAdd" style="margin-top:10px">记下这笔充值</button>
-    </div>
 
-    <div class="card">
-      <h2>回血（卖道具）</h2>
-      <div class="grid g2">
-        <div class="field"><label>类型</label>
-          <select id="gmGainType"><option value="cash">卖成现金</option><option value="coupon">卖成绑定点券</option></select>
+      <div class="grid g2" style="margin:10px 0">
+        <button class="btn ghost" id="gmChargeToggle">＋ 加一笔充值</button>
+        <button class="btn ghost" id="gmUseToggle">− 用掉点券</button>
+      </div>
+
+      <!-- 加一笔充值（默认收起） -->
+      <div class="card" id="gmChargeForm" hidden>
+        <h2>记一笔充值</h2>
+        <div class="grid g2">
+          <div class="field"><label>面值（元标价）</label><input type="number" id="gmFace" step="1" placeholder="如 150"/></div>
+          <div class="field"><label>渠道</label><select id="gmChan"></select></div>
         </div>
-        <div class="field"><label>金额（元标价）</label><input type="number" id="gmGainAmt" step="1" placeholder="如 50"/></div>
-      </div>
-      <div class="field"><label>备注（可选）</label><input type="text" id="gmGainNote" placeholder="如：卖星彩"/></div>
-      <button class="btn ghost" id="gmGainAdd">记一笔回血</button>
-      <div class="chart-note">卖成现金 = 冲减净投入；卖成绑定点券 = 计入到手标价。两笔账都会拉低你的平均折扣。</div>
-    </div>
-
-    <div class="card">
-      <h2>账号买卖</h2>
-      <div class="grid g2">
-        <div class="field"><label>类型</label>
-          <select id="gmTradeType"><option value="buy">买号（计入成本）</option><option value="sell">卖号（回血）</option></select>
+        <div class="field">
+          <label>实际到账时间（Q币冷却从这算）</label>
+          <input type="datetime-local" id="gmArrival"/>
         </div>
-        <div class="field"><label>金额（元）</label><input type="number" id="gmTradeAmt" step="1" placeholder="如 2000"/></div>
+        <label>这次用到的返利选项（可多选）</label>
+        <div id="gmBonusBox" style="margin:6px 0 10px"></div>
+        <div class="chart-note" id="gmPreview">实付 — · 到手 —</div>
+        <div class="chart-note">面值按元标价算：点券数 ÷10 = 元标价（1500 点券填 150）。总金额 = 实付，折扣、实际使用自动算。</div>
+        <button class="btn" id="gmAdd" style="margin-top:10px">记下这笔充值</button>
       </div>
-      <div class="field"><label>备注（可选）</label><input type="text" id="gmTradeNote" placeholder="如：收的万象棋号"/></div>
-      <button class="btn ghost" id="gmTradeAdd">记一账号交易</button>
-      <div class="chart-note">口径：净投入 = 充值实付 + 买号 − 回血现金 − 卖号（买号 2000 + 充 500 − 卖 2300 = 净亏 200）。</div>
-    </div>
 
-    <div class="card">
-      <h2>流水</h2>
-      <div id="gmList"></div>
-    </div>
+      <!-- 用掉点券（默认收起） -->
+      <div class="card" id="gmUseForm" hidden>
+        <h2>用掉点券</h2>
+        <div class="grid g2">
+          <div class="field"><label>面值（元标价）</label><input type="number" id="gmUseAmt" step="1" placeholder="如 150"/></div>
+          <div class="field"><label>备注（可选）</label><input type="text" id="gmUseNote" placeholder="如：换了皮肤"/></div>
+        </div>
+        <button class="btn ghost" id="gmUseAdd" style="margin-top:8px">记一笔用掉</button>
+        <div class="chart-note">只减剩余点券，不算新折扣、不进净投入。点券数 ÷10 = 元标价。</div>
+      </div>
 
-    <div class="card">
-      <h2>渠道管理（当前游戏）</h2>
-      <div class="chart-note">折扣填 0~1，86 折填 0.86，随时可改。带代充规则的渠道不可删。</div>
-      <div id="gmChanList"></div>
-      <div class="grid g2" style="margin-top:8px">
-        <input type="text" id="gmNewChanName" placeholder="渠道名，如：代送"/>
-        <input type="number" id="gmNewChanRate" step="0.01" min="0.01" max="1" placeholder="折扣 0.86"/>
+      <div class="card">
+        <h2>流水</h2>
+        <div id="gmList"></div>
       </div>
-      <button class="btn ghost" id="gmChanAdd" style="margin-top:8px">添加渠道</button>
-      <div class="grid g2" style="margin-top:12px">
-        <button class="btn ghost" id="gmCfgExport">导出配置</button>
-        <button class="btn ghost" id="gmCfgImport">导入配置</button>
-      </div>
-      <input type="file" id="gmCfgInput" accept=".json" hidden/>
-      <div class="chart-note">代充价格表图片发给 Claude → 生成配置文件 → 点「导入配置」（作用于当前游戏，同档位自动更新）。</div>
-    </div>
 
-    <div class="card">
-      <h2>返利选项管理（当前游戏）</h2>
-      <div class="chart-note">名称和数值都能直接点开改；新折扣形式在这里加。返现 = 减实付；返券/赠品 = 加到手标价。</div>
-      <div id="gmBonusList"></div>
-      <div class="field" style="margin-top:8px"><input type="text" id="gmNewBonusName" placeholder="选项名，如：万象棋充值送夺宝币"/></div>
-      <div class="grid g2">
-        <select id="gmNewBonusKind"><option value="bonus">返券/赠品（加到手）</option><option value="cash">返现（减实付）</option></select>
-        <select id="gmNewBonusUnit"><option value="pct">按面值百分比</option><option value="fix">固定金额</option></select>
-      </div>
-      <div class="field" style="margin-top:8px"><input type="number" id="gmNewBonusVal" step="0.01" placeholder="数值：5% 填 5；固定 50 元填 50"/></div>
-      <button class="btn ghost" id="gmBonusAdd">添加选项</button>
+      <details class="card"><summary style="cursor:pointer;font-weight:600">▸ 回血（卖道具）</summary>
+        <div class="grid g2" style="margin-top:10px">
+          <div class="field"><label>类型</label>
+            <select id="gmGainType"><option value="cash">卖成现金</option><option value="coupon">卖成绑定点券</option></select>
+          </div>
+          <div class="field"><label>金额（元标价）</label><input type="number" id="gmGainAmt" step="1" placeholder="如 50"/></div>
+        </div>
+        <div class="field"><label>备注（可选）</label><input type="text" id="gmGainNote" placeholder="如：卖星彩"/></div>
+        <button class="btn ghost" id="gmGainAdd">记一笔回血</button>
+        <div class="chart-note">卖成现金 = 冲减净投入；卖成绑定点券 = 计入到手标价。两笔账都会拉低你的总折扣。</div>
+      </details>
+
+      <details class="card"><summary style="cursor:pointer;font-weight:600">▸ 账号买卖</summary>
+        <div class="grid g2" style="margin-top:10px">
+          <div class="field"><label>类型</label>
+            <select id="gmTradeType"><option value="buy">买号（计入成本）</option><option value="sell">卖号（回血）</option></select>
+          </div>
+          <div class="field"><label>金额（元）</label><input type="number" id="gmTradeAmt" step="1" placeholder="如 2000"/></div>
+        </div>
+        <div class="field"><label>备注（可选）</label><input type="text" id="gmTradeNote" placeholder="如：收的万象棋号"/></div>
+        <button class="btn ghost" id="gmTradeAdd">记一账号交易</button>
+        <div class="chart-note">口径：净投入 = 充值实付 + 买号 − 回血现金 − 卖号（买号 2000 + 充 500 − 卖 2300 = 净亏 200）。</div>
+      </details>
+
+      <details class="card"><summary style="cursor:pointer;font-weight:600">▸ 账号管理</summary>
+        <div class="chips" id="gmAcctChips" style="margin:10px 0"></div>
+        <div class="grid g2">
+          <input type="text" id="gmNewAcctName" placeholder="新账号名，如：小号"/>
+          <button class="btn ghost" id="gmAcctAdd">添加账号</button>
+        </div>
+        <div class="chart-note">✎ 改名，✕ 删账号（旧流水保留）。</div>
+      </details>
+
+      <details class="card" id="gmQbBox" hidden><summary style="cursor:pointer;font-weight:600">▸ 代充档位（Q币 / 点券）</summary>
+        <div id="gmQbInfo" style="font-size:13px;line-height:2;margin-top:8px"></div>
+      </details>
+
+      <details class="card"><summary style="cursor:pointer;font-weight:600">▸ 渠道管理（当前游戏）</summary>
+        <div class="chart-note" style="margin-top:8px">折扣填 0~1，86 折填 0.86，随时可改。带代充规则的渠道不可删。</div>
+        <div id="gmChanList"></div>
+        <div class="grid g2" style="margin-top:8px">
+          <input type="text" id="gmNewChanName" placeholder="渠道名，如：代送"/>
+          <input type="number" id="gmNewChanRate" step="0.01" min="0.01" max="1" placeholder="折扣 0.86"/>
+        </div>
+        <button class="btn ghost" id="gmChanAdd" style="margin-top:8px">添加渠道</button>
+        <div class="grid g2" style="margin-top:12px">
+          <button class="btn ghost" id="gmCfgExport">导出配置</button>
+          <button class="btn ghost" id="gmCfgImport">导入配置</button>
+        </div>
+        <input type="file" id="gmCfgInput" accept=".json" hidden/>
+        <div class="chart-note">代充价格表图片发给 Claude → 生成配置文件 → 点「导入配置」（作用于当前游戏，同档位自动更新）。</div>
+      </details>
+
+      <details class="card"><summary style="cursor:pointer;font-weight:600">▸ 返利选项管理（当前游戏）</summary>
+        <div class="chart-note" style="margin-top:8px">名称和数值都能直接点开改；新折扣形式在这里加。返现 = 减实付；返券/赠品 = 加到手标价。</div>
+        <div id="gmBonusList"></div>
+        <div class="field" style="margin-top:8px"><input type="text" id="gmNewBonusName" placeholder="选项名，如：万象棋充值送夺宝币"/></div>
+        <div class="grid g2">
+          <select id="gmNewBonusKind"><option value="bonus">返券/赠品（加到手）</option><option value="cash">返现（减实付）</option></select>
+          <select id="gmNewBonusUnit"><option value="pct">按面值百分比</option><option value="fix">固定金额</option></select>
+        </div>
+        <div class="field" style="margin-top:8px"><input type="number" id="gmNewBonusVal" step="0.01" placeholder="数值：5% 填 5；固定 50 元填 50"/></div>
+        <button class="btn ghost" id="gmBonusAdd">添加选项</button>
+      </details>
     </div>
   </div>
 
@@ -363,8 +393,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261216b"></script>
-<script src="parse.js?v=20261216b"></script>
-<script src="app.js?v=20261216b"></script>
+<script src="rules-seed.js?v=20261216c"></script>
+<script src="parse.js?v=20261216c"></script>
+<script src="app.js?v=20261216c"></script>
 </body>
 </html>

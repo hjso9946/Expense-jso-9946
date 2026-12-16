@@ -2511,7 +2511,7 @@ function renderGame() {
         '<div style="display:flex;align-items:center;gap:8px">' +
         '<b style="flex:1;font-size:15px">' + esc(x.name) + '</b>' +
         '<button class="chip" data-grename="' + x.id + '" title="改名">✎</button></div>' +
-        '<div class="gm-sub">剩余 ' + fmtMoney(t.remain * 10) + ' 点券 · ' + (t.gotTotal > 0 ? gmRateText(t.netCash / t.gotTotal) : '—') + '</div>' +
+        '<div class="gm-sub">剩余 ' + fmtMoney(Math.round(t.remain * 10)) + ' 点券 · ' + (t.gotTotal > 0 ? gmRateText(t.netCash / t.gotTotal) : '—') + '</div>' +
         '<div class="gm-sub">累计充值 ' + fmtMoney(t.charged) + ' 元</div></div>';
     }).join('');
     $all('#gmGameCards [data-open]').forEach(el => el.onclick = (ev) => {
@@ -2534,7 +2534,7 @@ function renderGame() {
 
   // 顶部：剩余点券 / 累计充值 / 净投入 / 总折扣
   $('#gmTitle').textContent = gm.name + ' · ' + (acct ? acct.name : '全部账号');
-  $('#gmRemain').textContent = fmtMoney(t.remain * 10);
+  $('#gmRemain').textContent = fmtMoney(Math.round(t.remain * 10));
   $('#gmRemainSub').textContent = '标价 ' + fmtMoney(t.remain) + ' 元' + (t.remain < 0 ? ' · 有到手没记？补一笔充值/回血' : '');
   $('#gmSub2').textContent = '累计充值 ' + fmtMoney(t.charged) + ' 元 · 净投入 ' + fmtMoney(t.netCash) + ' 元';
   $('#gmBadge').textContent = t.gotTotal > 0 ? '总折扣 ' + gmRateText(t.netCash / t.gotTotal) : '记一笔充值，折扣自动算';

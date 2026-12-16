@@ -172,6 +172,7 @@ function initTabs() {
     if (btn.dataset.t === 'list') renderList();
     if (btn.dataset.t === 'queue') renderQueue();
     if (btn.dataset.t === 'stats') renderStats();
+    if (btn.dataset.t === 'game') renderGame();
     if (btn.dataset.t === 'add' && !editingId) resetForm();
   });
 }
@@ -1391,7 +1392,7 @@ function initSettings() {
     const syncOn = loadSyncCfg().enabled;
     if (!confirm('确定清空全部数据？此操作不可恢复（建议先导出备份）' + (syncOn ? '\n注意：开着云同步的话，云端数据之后还会同步回来。' : ''))) return;
     if (!confirm('再次确认：真的要删除所有账目、记忆和规则缓存吗？')) return;
-    [LS_TX, LS_MEM, LS_RULES, LS_BUDGET, LS_DEL, LS_MAP, LS_META, 'exp_cats_v1'].forEach(k => localStorage.removeItem(k));
+    [LS_TX, LS_MEM, LS_RULES, LS_BUDGET, LS_DEL, LS_MAP, LS_META, 'exp_cats_v1', LS_GAME].forEach(k => localStorage.removeItem(k));
     location.reload();
   };
 
@@ -1444,7 +1445,7 @@ function exportBackup() {
     data: {
       tx: loadTx(), payees: loadMem(), rules: loadRules(),
       budget: loadBudget(), deletes: loadDeletes(), mappings: loadMap(), meta: loadMeta(),
-      cats: loadCats()
+      cats: loadCats(), game: loadGame()
     }
   }, '记账备份-' + todayISO().replace(/-/g, '') + '.json');
   toast('备份已导出');
@@ -1503,6 +1504,14 @@ function importBackup(text) {
   const d = doc && (doc.data || doc);
   if (!d || !Array.isArray(d.tx)) { toast('备份格式不对'); return; }
   const added = mergeBackupData(d);
+  // 游戏账本合并（渠道/选项/流水按 id 并集，不覆盖本地）
+  if (d.game && Array.isArray(d.game.entries)) {
+    const g = loadGame();
+    (d.game.entries || []).forEach(x => { if (x && x.id && !g.entries.some(y => y.id === x.id)) g.entries.push(x); });
+    (d.game.channels || []).forEach(x => { if (x && x.id && !g.channels.some(y => y.id === x.id)) g.channels.push(x); });
+    (d.game.bonuses || []).forEach(x => { if (x && x.id && !g.bonuses.some(y => y.id === x.id)) g.bonuses.push(x); });
+    saveGame(g);
+  }
   toast('导入完成：新增 ' + added + ' 笔（跳过重复）');
   renderList();
 }
@@ -2005,7 +2014,7 @@ label{display:block;font-size:11px;color:var(--muted);margin:0 0 6px}
 .seg{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;background:rgba(255,255,255,.04);padding:4px;border-radius:12px}
 .seg button{border:0;background:transparent;color:var(--muted);padding:10px 4px;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer}
 .seg button.on{background:rgba(91,157,255,.2);color:var(--accent)}
-.tabs{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin-bottom:14px}
+.tabs{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:14px}
 .tabs button{border:0;background:rgba(255,255,255,.05);color:var(--muted);padding:11px 2px;border-radius:11px;font-size:11px;font-weight:600;cursor:pointer}
 .tabs button.on{background:rgba(91,157,255,.18);color:var(--accent)}
 .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%) translateY(-80px);background:#222c38;color:#fff;padding:12px 18px;border-radius:12px;font-size:14px;transition:transform .25s;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:90vw}
@@ -2058,6 +2067,12 @@ canvas{width:100%;height:200px;display:block}
 .fin-in.ok{background:linear-gradient(90deg,#2ea043,#3fb950)} .fin-in.bad{background:linear-gradient(90deg,#c93c37,#e5534b)}
 .fin-tip{margin:14px 0 10px;padding:12px 14px;background:rgba(91,157,255,.08);border:1px solid rgba(91,157,255,.18);border-radius:12px;font-size:13px;line-height:2.1}
 .fin-tip b{color:#5b9dff;font-variant-numeric:tabular-nums}
+.gm-row{display:flex;align-items:center;gap:8px;padding:9px 2px;border-top:1px solid var(--line);font-size:13px}
+.gm-main{flex:1;min-width:0}
+.gm-sub{font-size:11px;color:var(--muted);margin-top:2px}
+.gm-amt{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.gm-amt.in{color:var(--ok)}
+.opt-row{display:flex;align-items:center;gap:8px;padding:8px 2px;border-top:1px solid var(--line);font-size:12px}
 `;
   const st = document.createElement('style');
   st.textContent = css;
@@ -2372,6 +2387,248 @@ function initReminders() {
   setInterval(checkReminders, 5 * 60000);
 }
 
+/* ---------- 游戏氪金计算器 ----------
+   口径：只记真金白银的进出，点券/道具按标价折算（元标价）。
+   分子 = 净现金（充值实付 − 返现 − 卖道具回手现金）
+   分母 = 到手标价（充值面值 + 返券/赠品 + 卖道具回手绑定点券）
+   平均折扣 = 分子 ÷ 分母。配置与流水仅存本机（exp_game_v1），不进云同步。 */
+const LS_GAME = 'exp_game_v1';
+const GM_DEFAULT = {
+  channels: [
+    { id: 'gc-direct', name: '直充', rate: 1 },
+    { id: 'gc-appstore', name: 'App Store直充', rate: 1 },
+    { id: 'gc-qb', name: 'Q币', rate: 0.86, rule: { coolDays: 7, weekMax: 4, deposit: 120, minFace: 30 } },
+    { id: 'gc-ptdd', name: '点券代充', rate: 1 },
+    { id: 'gc-ds', name: '代送', rate: 1 }
+  ],
+  bonuses: [
+    { id: 'gb-app1000', name: 'App Store 充 1000 送 100', kind: 'bonus', unit: 'pct', value: 10 }
+  ],
+  entries: []
+};
+function loadGame() {
+  const g = loadLS(LS_GAME, null);
+  if (!g || !Array.isArray(g.channels) || !Array.isArray(g.entries)) return JSON.parse(JSON.stringify(GM_DEFAULT));
+  if (!Array.isArray(g.bonuses)) g.bonuses = [];
+  return g;
+}
+function saveGame(g) { saveLS(LS_GAME, g); }
+
+/** 一笔充值的实付/到手（记账时存快照，之后改选项不影响历史） */
+function gmCalcCharge(face, chan, bonuses) {
+  let paid = face * (chan && chan.rate != null ? chan.rate : 1);
+  let got = face;
+  (bonuses || []).forEach(b => {
+    const v = b.unit === 'pct' ? face * b.value / 100 : b.value;
+    if (b.kind === 'cash') paid -= v; else got += v;
+  });
+  return { paid: Math.round(paid * 100) / 100, got: Math.round(got * 100) / 100 };
+}
+function gmRateText(r) { return r >= 1 ? '无折扣' : (Math.round(r * 1000) / 10) + ' 折'; }
+function gmNowInput() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function gmFmtDT(t) {
+  const d = new Date(t), p = n => String(n).padStart(2, '0');
+  return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function renderGame() {
+  const g = loadGame();
+  // 汇总：净现金 / 到手标价 / 平均折扣
+  let netCash = 0, gotTotal = 0, nCharge = 0, nGain = 0;
+  g.entries.forEach(e => {
+    if (e.kind === 'charge') { netCash += e.paid; gotTotal += e.got; nCharge++; }
+    else if (e.gainType === 'cash') { netCash -= e.amount; nGain++; }
+    else { gotTotal += e.amount; nGain++; }
+  });
+  $('#gmRate').textContent = gotTotal > 0 ? (Math.round(netCash / gotTotal * 1000) / 10).toString() : '—';
+  $('#gmSub').textContent = '净现金 ' + fmtMoney(netCash) + ' 元 · 到手标价 ' + fmtMoney(gotTotal) + ' 元';
+  $('#gmBadge').textContent = (nCharge || nGain) ? ('充值 ' + nCharge + ' 笔 · 回血 ' + nGain + ' 笔') : '记一笔充值，折扣自动算';
+
+  // Q币代充面板（带冷却/周限/押金规则的渠道）
+  const ruleChans = g.channels.filter(c => c.rule);
+  const qbBox = $('#gmQbBox');
+  if (!ruleChans.length) { qbBox.hidden = true; }
+  else {
+    qbBox.hidden = false;
+    const now = Date.now();
+    let html = '';
+    ruleChans.forEach(c => {
+      const arr = g.entries.filter(e => e.kind === 'charge' && e.chanId === c.id)
+        .map(e => new Date(e.arrival || (e.date + 'T12:00')).getTime()).filter(t => !isNaN(t));
+      const last = arr.length ? Math.max.apply(null, arr) : 0;
+      const week = arr.filter(t => t > now - 7 * 864e5 && t <= now).length;
+      html += '<div><b>' + esc(c.name) + '</b> · ' + c.rule.minFace + ' 元起 · ' + Math.round((c.rate || 1) * 100) + ' 折</div>';
+      if (!last) html += '<div style="color:var(--muted)">还没有记录，随时可进</div>';
+      else {
+        const next = last + c.rule.coolDays * 864e5;
+        html += next <= now
+          ? '<div style="color:var(--ok)">✅ 冷却已过，现在就能进下一笔</div>'
+          : '<div style="color:var(--warn)">⏳ 最早 ' + gmFmtDT(next) + ' 可进下一笔（上次到账 ' + gmFmtDT(last) + '，满 ' + c.rule.coolDays + ' 天整）</div>';
+      }
+      html += '<div style="color:' + (week >= c.rule.weekMax ? 'var(--bad)' : 'var(--muted)') + '">近 7 天 ' + week + ' / ' + c.rule.weekMax + ' 笔' +
+        (week >= c.rule.weekMax ? '（额度已满）' : '') + ' · 押金 ' + c.rule.deposit + ' 元/笔</div>';
+    });
+    $('#gmQbInfo').innerHTML = html;
+  }
+
+  // 渠道下拉
+  const sel = $('#gmChan');
+  const cur = sel.value;
+  sel.innerHTML = g.channels.map(c => '<option value="' + c.id + '">' + esc(c.name) + (c.rate != null && c.rate < 1 ? '（' + Math.round(c.rate * 100) + ' 折）' : '') + '</option>').join('');
+  if (cur && g.channels.some(c => c.id === cur)) sel.value = cur;
+
+  // 返利勾选
+  $('#gmBonusBox').innerHTML = g.bonuses.length
+    ? g.bonuses.map(b => '<label class="train-row"><input type="checkbox" class="gm-bonus" value="' + b.id + '"/> ' + esc(b.name) +
+      '（' + (b.kind === 'cash' ? '返现 ' : '返券 ') + (b.unit === 'pct' ? b.value + '%' : b.value + ' 元') + '）</label>').join('')
+    : '<div class="chart-note">还没有返利选项，到下方「返利选项管理」添加</div>';
+
+  // 流水（新在上）
+  const box = $('#gmList');
+  if (!g.entries.length) box.innerHTML = '<div class="empty">还没有记录</div>';
+  else {
+    const rows = g.entries.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    box.innerHTML = rows.map(e => {
+      if (e.kind === 'charge') {
+        return '<div class="gm-row"><div class="gm-main"><div>' + esc(e.chanName) + ' · 面值 ' + fmtMoney(e.face) + '</div>' +
+          '<div class="gm-sub">' + (e.date || '') + (e.bonusNames && e.bonusNames.length ? ' · ' + esc(e.bonusNames.join('、')) : '') + '</div></div>' +
+          '<div class="gm-amt">实付 ' + fmtMoney(e.paid) + '<div class="gm-sub" style="text-align:right">到手 ' + fmtMoney(e.got) + '</div></div>' +
+          '<button class="del" data-gm="' + e.id + '">×</button></div>';
+      }
+      return '<div class="gm-row"><div class="gm-main"><div>' + (e.gainType === 'cash' ? '回血·卖成现金' : '回血·卖成绑定点券') + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
+        '<div class="gm-sub">' + (e.date || '') + '</div></div>' +
+        '<div class="gm-amt in">+' + fmtMoney(e.amount) + '</div>' +
+        '<button class="del" data-gm="' + e.id + '">×</button></div>';
+    }).join('');
+    $all('#gmList button.del').forEach(b => b.onclick = () => {
+      const gg = loadGame();
+      gg.entries = gg.entries.filter(x => x.id !== b.dataset.gm);
+      saveGame(gg); renderGame(); toast('已删除');
+    });
+  }
+
+  // 渠道管理（折扣可改，带规则的渠道不可删）
+  $('#gmChanList').innerHTML = g.channels.map(c =>
+    '<div class="opt-row"><span style="flex:1">' + esc(c.name) +
+    (c.rule ? '<div class="gm-sub">代充规则：' + c.rule.minFace + ' 元起 · 到账 ' + c.rule.coolDays + ' 天冷却 · 近 7 天限 ' + c.rule.weekMax + ' 笔 · 押金 ' + c.rule.deposit + '</div>' : '') + '</span>' +
+    '<input type="number" class="gm-rate" data-id="' + c.id + '" step="0.01" min="0.01" max="1" value="' + (c.rate == null ? 1 : c.rate) + '" style="width:74px;padding:6px;font-size:12px"/>' +
+    (c.rule ? '' : '<button class="del" data-ch="' + c.id + '">×</button>') + '</div>').join('');
+  $all('#gmChanList input.gm-rate').forEach(i => i.onchange = () => {
+    const gg = loadGame();
+    const ch = gg.channels.find(x => x.id === i.dataset.id);
+    if (ch) {
+      ch.rate = Math.min(1, Math.max(0.01, parseFloat(i.value) || 1));
+      saveGame(gg); renderGame(); toast('折扣已更新');
+    }
+  });
+  $all('#gmChanList button.del').forEach(b => b.onclick = () => {
+    const gg = loadGame();
+    gg.channels = gg.channels.filter(x => x.id !== b.dataset.ch);
+    saveGame(gg); renderGame(); toast('渠道已删除');
+  });
+
+  // 返利选项管理
+  $('#gmBonusList').innerHTML = g.bonuses.length ? g.bonuses.map(b =>
+    '<div class="opt-row"><span style="flex:1">' + esc(b.name) + '</span><span class="gm-sub">' +
+    (b.kind === 'cash' ? '返现 ' : '返券 ') + (b.unit === 'pct' ? b.value + '%' : b.value + ' 元') + '</span>' +
+    '<button class="del" data-bn="' + b.id + '">×</button></div>').join('') : '<div class="chart-note">还没有选项</div>';
+  $all('#gmBonusList button.del').forEach(b => b.onclick = () => {
+    const gg = loadGame();
+    gg.bonuses = gg.bonuses.filter(x => x.id !== b.dataset.bn);
+    saveGame(gg); renderGame(); toast('选项已删除');
+  });
+
+  gmPreview();
+}
+
+function gmPreview() {
+  const g = loadGame();
+  const face = parseFloat($('#gmFace').value) || 0;
+  const chan = g.channels.find(c => c.id === $('#gmChan').value);
+  const ids = $all('#gmBonusBox input:checked').map(i => i.value);
+  const bonuses = g.bonuses.filter(b => ids.indexOf(b.id) >= 0);
+  if (!face) { $('#gmPreview').textContent = '实付 — · 到手 —'; return; }
+  const r = gmCalcCharge(face, chan, bonuses);
+  $('#gmPreview').textContent = '实付 ' + fmtMoney(r.paid) + ' 元 · 到手 ' + fmtMoney(r.got) + ' 元标价 · 本笔 ' + gmRateText(r.paid / r.got);
+}
+
+function initGame() {
+  $('#gmArrival').value = gmNowInput();
+  $('#gmFace').oninput = gmPreview;
+  $('#gmChan').onchange = gmPreview;
+  $('#gmBonusBox').addEventListener('change', gmPreview);
+
+  $('#gmAdd').onclick = () => {
+    const g = loadGame();
+    const face = parseFloat($('#gmFace').value) || 0;
+    if (face <= 0) { toast('先填面值'); return; }
+    const chan = g.channels.find(c => c.id === $('#gmChan').value);
+    if (!chan) { toast('先选渠道'); return; }
+    if (chan.rule && face < chan.rule.minFace) { toast(chan.name + ' ' + chan.rule.minFace + ' 元起充'); return; }
+    const ids = $all('#gmBonusBox input:checked').map(i => i.value);
+    const bonuses = g.bonuses.filter(b => ids.indexOf(b.id) >= 0);
+    const r = gmCalcCharge(face, chan, bonuses);
+    const arrival = $('#gmArrival').value || '';
+    g.entries.push({
+      id: uid('ge'), kind: 'charge', date: (arrival.slice(0, 10) || todayISO()), arrival: arrival,
+      face: face, chanId: chan.id, chanName: chan.name,
+      bonusIds: ids, bonusNames: bonuses.map(b => b.name),
+      paid: r.paid, got: r.got, createdAt: Date.now()
+    });
+    saveGame(g);
+    $('#gmFace').value = '';
+    $all('#gmBonusBox input:checked').forEach(i => i.checked = false);
+    renderGame();
+    toast('已记：实付 ' + fmtMoney(r.paid) + '，到手 ' + fmtMoney(r.got));
+  };
+
+  $('#gmGainAdd').onclick = () => {
+    const g = loadGame();
+    const amt = parseFloat($('#gmGainAmt').value) || 0;
+    if (amt <= 0) { toast('先填金额'); return; }
+    g.entries.push({
+      id: uid('ge'), kind: 'gain', gainType: $('#gmGainType').value,
+      amount: Math.round(amt * 100) / 100, note: ($('#gmGainNote').value || '').trim(),
+      date: todayISO(), createdAt: Date.now()
+    });
+    saveGame(g);
+    $('#gmGainAmt').value = ''; $('#gmGainNote').value = '';
+    renderGame();
+    toast('回血已记');
+  };
+
+  $('#gmChanAdd').onclick = () => {
+    const g = loadGame();
+    const name = ($('#gmNewChanName').value || '').trim();
+    const rate = parseFloat($('#gmNewChanRate').value);
+    if (!name) { toast('填渠道名'); return; }
+    if (!(rate > 0 && rate <= 1)) { toast('折扣填 0~1（86 折填 0.86）'); return; }
+    g.channels.push({ id: uid('gc'), name: name, rate: rate });
+    saveGame(g);
+    $('#gmNewChanName').value = ''; $('#gmNewChanRate').value = '';
+    renderGame();
+    toast('渠道已添加');
+  };
+
+  $('#gmBonusAdd').onclick = () => {
+    const g = loadGame();
+    const name = ($('#gmNewBonusName').value || '').trim();
+    const val = parseFloat($('#gmNewBonusVal').value);
+    if (!name) { toast('填选项名'); return; }
+    if (!(val > 0)) { toast('填数值'); return; }
+    g.bonuses.push({ id: uid('gb'), name: name, kind: $('#gmNewBonusKind').value, unit: $('#gmNewBonusUnit').value, value: val });
+    saveGame(g);
+    $('#gmNewBonusName').value = ''; $('#gmNewBonusVal').value = '';
+    renderGame();
+    toast('选项已添加');
+  };
+
+  renderGame();
+}
+
 /* ---------- 启动 ---------- */
 (function boot() {
   gcDeletes();
@@ -2383,6 +2640,7 @@ function initReminders() {
   initStats();
   initSettings();
   initReminders();
+  initGame();
   renderList();
   startSyncLoop(); // 仅在开启同步时才连网（默认关闭 = 零外网请求）
 })();

@@ -1504,12 +1504,20 @@ function importBackup(text) {
   const d = doc && (doc.data || doc);
   if (!d || !Array.isArray(d.tx)) { toast('备份格式不对'); return; }
   const added = mergeBackupData(d);
-  // 游戏账本合并（渠道/选项/流水按 id 并集，不覆盖本地）
+  // 游戏账本合并（游戏/账号/流水按 id 并集，不覆盖本地）
   if (d.game && Array.isArray(d.game.entries)) {
     const g = loadGame();
+    (d.game.games || []).forEach(x => {
+      if (!x || !x.id || !x.name) return;
+      const ex = g.games.find(y => y.id === x.id);
+      if (!ex) { g.games.push(x); return; }
+      (Array.isArray(x.accounts) ? x.accounts : []).forEach(a => { if (a && a.id && !ex.accounts.some(y => y.id === a.id)) ex.accounts.push(a); });
+    });
     (d.game.entries || []).forEach(x => { if (x && x.id && !g.entries.some(y => y.id === x.id)) g.entries.push(x); });
-    (d.game.channels || []).forEach(x => { if (x && x.id && !g.channels.some(y => y.id === x.id)) g.channels.push(x); });
-    (d.game.bonuses || []).forEach(x => { if (x && x.id && !g.bonuses.some(y => y.id === x.id)) g.bonuses.push(x); });
+    // 旧版扁平备份兼容：渠道/选项并入第一个游戏
+    const g0 = g.games[0];
+    (d.game.channels || []).forEach(x => { if (x && x.id && !g0.channels.some(y => y.id === x.id)) g0.channels.push(x); });
+    (d.game.bonuses || []).forEach(x => { if (x && x.id && !g0.bonuses.some(y => y.id === x.id)) g0.bonuses.push(x); });
     saveGame(g);
   }
   toast('导入完成：新增 ' + added + ' 笔（跳过重复）');
@@ -2389,15 +2397,16 @@ function initReminders() {
 
 /* ---------- 游戏氪金计算器 ----------
    口径：只记真金白银的进出，点券/道具按标价折算（元标价）。
-   分子 = 净现金（充值实付 − 返现 − 卖道具回手现金）
-   分母 = 到手标价（充值面值 + 返券/赠品 + 卖道具回手绑定点券）
-   平均折扣 = 分子 ÷ 分母。配置与流水仅存本机（exp_game_v1），不进云同步。 */
+   结构：游戏 → 账号 → 流水（充值 / 回血 / 账号买卖）。
+   平均折扣 = 净投入 ÷ 到手标价；
+   净投入 = 充值实付 + 买号 − 回血现金 − 卖号（口径 2026-12-16 与用户确认）。
+   配置与流水仅存本机（exp_game_v1），不进云同步。 */
 const LS_GAME = 'exp_game_v1';
 const GM_DEFAULT = {
   channels: [
     { id: 'gc-direct', name: '直充', rate: 1 },
     { id: 'gc-appstore', name: 'App Store直充', rate: 1 },
-    { id: 'gc-qb', name: 'Q币', rate: 0.86, rule: { coolDays: 7, weekMax: 4, deposit: 120, minFace: 30 } },
+    { id: 'gc-qb', name: 'Q币', rate: 0.86, rule: { minFace: 30, coolDays: 7, weekMax: 4, deposit: 120 } },
     { id: 'gc-ptdd', name: '点券代充', rate: 1 },
     { id: 'gc-ds', name: '代送', rate: 1 }
   ],
@@ -2406,20 +2415,44 @@ const GM_DEFAULT = {
     { id: 'gb-wz-gift', name: '王者充值送点券（活动档位约 6%，以活动页为准）', kind: 'bonus', unit: 'pct', value: 6 },
     { id: 'gb-camp-bind', name: '营地充值多送绑点（约 3%，以营地活动为准）', kind: 'bonus', unit: 'pct', value: 3 },
     { id: 'gb-ios-gift', name: 'iOS 充值中心档位赠送（约 5.5%）', kind: 'bonus', unit: 'pct', value: 5.5 }
-  ],
-  entries: []
+  ]
 };
+/** 复制一套渠道+返利做新游戏模板（换新 id，互不牵连） */
+function gmCopyCfg(src) {
+  return {
+    channels: (src.channels || []).map(c => JSON.parse(JSON.stringify(Object.assign({}, c, { id: uid('gc') })))),
+    bonuses: (src.bonuses || []).map(b => JSON.parse(JSON.stringify(Object.assign({}, b, { id: uid('gb') }))))
+  };
+}
 function loadGame() {
   const g = loadLS(LS_GAME, null);
-  if (!g || !Array.isArray(g.channels) || !Array.isArray(g.entries)) return JSON.parse(JSON.stringify(GM_DEFAULT));
-  if (!Array.isArray(g.bonuses)) g.bonuses = [];
-  if (!Array.isArray(g.rmDefault)) g.rmDefault = [];
-  // 合并后来新增的默认选项/渠道（被用户删过的不复活）
-  GM_DEFAULT.channels.forEach(c => { if (g.rmDefault.indexOf(c.id) < 0 && !g.channels.some(x => x.id === c.id)) g.channels.push(JSON.parse(JSON.stringify(c))); });
-  GM_DEFAULT.bonuses.forEach(b => { if (g.rmDefault.indexOf(b.id) < 0 && !g.bonuses.some(x => x.id === b.id)) g.bonuses.push(JSON.parse(JSON.stringify(b))); });
-  return g;
+  if (g && Array.isArray(g.games) && Array.isArray(g.entries)) return g;
+  // 首次使用 / 旧版扁平配置迁移：包成默认游戏
+  const cfg = (g && Array.isArray(g.channels) && g.channels.length)
+    ? { channels: g.channels, bonuses: (Array.isArray(g.bonuses) ? g.bonuses : []) }
+    : GM_DEFAULT;
+  const first = {
+    id: 'g-main', name: '王者荣耀', sel: 'all',
+    accounts: [{ id: 'a-main', name: '主账号' }],
+    channels: JSON.parse(JSON.stringify(cfg.channels)),
+    bonuses: JSON.parse(JSON.stringify(cfg.bonuses))
+  };
+  const entries = (g && Array.isArray(g.entries)) ? g.entries.map(e => Object.assign({}, e, {
+    gameId: e.gameId || 'g-main', accountId: e.accountId || 'a-main', accountName: e.accountName || '主账号'
+  })) : [];
+  return { version: 2, selectedGame: 'g-main', games: [first], entries: entries };
 }
 function saveGame(g) { saveLS(LS_GAME, g); }
+function gmCurGame(g) {
+  let gm = g.games.find(x => x.id === g.selectedGame);
+  if (!gm) { gm = g.games[0]; g.selectedGame = gm.id; }
+  return gm;
+}
+function gmCurAcct(gm) {
+  if (gm.sel && gm.sel !== 'all' && gm.accounts.some(a => a.id === gm.sel)) return gm.accounts.find(a => a.id === gm.sel);
+  return null; // null = 全部账号
+}
+function gmRecordAcct(gm) { return gmCurAcct(gm) || gm.accounts[0] || null; }
 
 /** 一笔充值的实付/到手（记账时存快照，之后改选项不影响历史） */
 function gmCalcCharge(face, chan, bonuses) {
@@ -2432,14 +2465,6 @@ function gmCalcCharge(face, chan, bonuses) {
   return { paid: Math.round(paid * 100) / 100, got: Math.round(got * 100) / 100 };
 }
 function gmRateText(r) { return r >= 1 ? '无折扣' : (Math.round(r * 1000) / 10) + ' 折'; }
-function gmRuleText(r) {
-  const parts = [];
-  if (r.minFace || r.maxFace) parts.push('面值 ' + (r.minFace || 1) + '~' + (r.maxFace || '∞'));
-  if (r.coolDays) parts.push('到账 ' + r.coolDays + ' 天冷却');
-  if (r.weekMax) parts.push('近 7 天限 ' + r.weekMax + ' 笔');
-  if (r.deposit) parts.push('押金 ' + r.deposit);
-  return '代充规则：' + (parts.join(' · ') || '无');
-}
 function gmNowInput() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
@@ -2448,32 +2473,99 @@ function gmFmtDT(t) {
   const d = new Date(t), p = n => String(n).padStart(2, '0');
   return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
+function gmRuleText(r) {
+  const parts = [];
+  if (r.minFace || r.maxFace) parts.push('面值 ' + (r.minFace || 1) + '~' + (r.maxFace || '∞'));
+  if (r.coolDays) parts.push('到账 ' + r.coolDays + ' 天冷却');
+  if (r.weekMax) parts.push('近 7 天限 ' + r.weekMax + ' 笔');
+  if (r.deposit) parts.push('押金 ' + r.deposit);
+  return '代充规则：' + (parts.join(' · ') || '无');
+}
+function gmTotals(entries) {
+  let netCash = 0, gotTotal = 0, nCharge = 0, nGain = 0, nTrade = 0;
+  entries.forEach(e => {
+    if (e.kind === 'charge') { netCash += e.paid; gotTotal += e.got; nCharge++; }
+    else if (e.kind === 'gain') { if (e.gainType === 'cash') netCash -= e.amount; else gotTotal += e.amount; nGain++; }
+    else if (e.kind === 'trade') { if (e.tradeType === 'buy') netCash += e.amount; else netCash -= e.amount; nTrade++; }
+  });
+  return { netCash: Math.round(netCash * 100) / 100, gotTotal: Math.round(gotTotal * 100) / 100, nCharge, nGain, nTrade };
+}
 
 function renderGame() {
   const g = loadGame();
-  // 汇总：净现金 / 到手标价 / 平均折扣
-  let netCash = 0, gotTotal = 0, nCharge = 0, nGain = 0;
-  g.entries.forEach(e => {
-    if (e.kind === 'charge') { netCash += e.paid; gotTotal += e.got; nCharge++; }
-    else if (e.gainType === 'cash') { netCash -= e.amount; nGain++; }
-    else { gotTotal += e.amount; nGain++; }
-  });
-  $('#gmRate').textContent = gotTotal > 0 ? (Math.round(netCash / gotTotal * 1000) / 10).toString() : '—';
-  $('#gmSub').textContent = '净现金 ' + fmtMoney(netCash) + ' 元 · 到手标价 ' + fmtMoney(gotTotal) + ' 元';
-  $('#gmBadge').textContent = (nCharge || nGain) ? ('充值 ' + nCharge + ' 笔 · 回血 ' + nGain + ' 笔') : '记一笔充值，折扣自动算';
+  const gm = gmCurGame(g);
+  const acct = gmCurAcct(gm);
+  const scopeEntries = g.entries.filter(e => e.gameId === gm.id && (!acct || e.accountId === acct.id));
+  const t = gmTotals(scopeEntries);
 
-  // 代充面板（多档位：各自限额/押金/周限；冷却按整个代充口径共享）
-  const ruleChans = g.channels.filter(c => c.rule && (c.rule.coolDays || c.rule.weekMax || c.rule.minFace || c.rule.maxFace));
+  // 顶部：当前（游戏·账号）的平均折扣与净投入
+  $('#gmRate').textContent = (t.gotTotal > 0 && t.netCash > 0) ? (Math.round(t.netCash / t.gotTotal * 1000) / 10).toString() : '—';
+  $('#gmSub').textContent = '净投入 ' + fmtMoney(t.netCash) + ' 元 · 到手标价 ' + fmtMoney(t.gotTotal) + ' 元';
+  $('#gmBadge').textContent = '记到：' + gm.name + ' · ' + (acct ? acct.name : '全部账号') +
+    ((t.nCharge || t.nGain || t.nTrade) ? '（充 ' + t.nCharge + ' · 回血 ' + t.nGain + ' · 交易 ' + t.nTrade + '）' : '');
+
+  // 选择条：游戏 chips + 账号 chips
+  $('#gmGameChips').innerHTML = g.games.map(x =>
+    '<button class="chip' + (x.id === gm.id ? ' on' : '') + '" data-g="' + x.id + '">' + esc(x.name) + '</button>'
+  ).join('') + '<button class="chip" data-rename="game" title="改名">✎</button>';
+  $all('#gmGameChips button[data-g]').forEach(b => b.onclick = () => {
+    const gg = loadGame(); gg.selectedGame = b.dataset.g; saveGame(gg); renderGame();
+  });
+  $all('#gmGameChips button[data-rename]').forEach(b => b.onclick = () => {
+    const gg = loadGame(); const gm2 = gmCurGame(gg);
+    const name = prompt('游戏名', gm2.name);
+    if (name && name.trim()) { gm2.name = name.trim().slice(0, 12); saveGame(gg); renderGame(); toast('已改名'); }
+  });
+
+  $('#gmAcctChips').innerHTML =
+    '<button class="chip' + (!acct ? ' on' : '') + '" data-a="all">全部</button>' +
+    gm.accounts.map(a => '<button class="chip' + (acct && acct.id === a.id ? ' on' : '') + '" data-a="' + a.id + '">' + esc(a.name) +
+      '<span class="cat-del" data-adel="' + a.id + '">✕</span></button>').join('') +
+    (acct ? '<button class="chip" data-rename="acct" title="改名">✎</button>' : '');
+  $all('#gmAcctChips button[data-a]').forEach(b => b.onclick = (ev) => {
+    if (ev.target && ev.target.dataset && ev.target.dataset.adel) return;
+    const gg = loadGame(); const gm2 = gmCurGame(gg);
+    gm2.sel = b.dataset.a; saveGame(gg); renderGame();
+  });
+  $all('#gmAcctChips span[data-adel]').forEach(s => s.onclick = (ev) => {
+    ev.stopPropagation();
+    const gg = loadGame(); const gm2 = gmCurGame(gg);
+    const a = gm2.accounts.find(x => x.id === s.dataset.adel);
+    if (!a) return;
+    if (!confirm('删除账号「' + a.name + '」？（已有流水保留，只是不再出现在账号列表）')) return;
+    gm2.accounts = gm2.accounts.filter(x => x.id !== a.id);
+    if (gm2.sel === a.id) gm2.sel = 'all';
+    saveGame(gg); renderGame(); toast('账号已删除');
+  });
+  $all('#gmAcctChips button[data-rename]').forEach(b => b.onclick = () => {
+    const gg = loadGame(); const gm2 = gmCurGame(gg); const a2 = gmCurAcct(gm2);
+    if (!a2) return;
+    const name = prompt('账号名', a2.name);
+    if (name && name.trim()) {
+      a2.name = name.trim().slice(0, 12);
+      gg.entries.forEach(e => { if (e.accountId === a2.id) e.accountName = a2.name; });
+      saveGame(gg); renderGame(); toast('已改名');
+    }
+  });
+
+  $('#gmScope').textContent = '记到：' + gm.name + ' · ' + (gmRecordAcct(gm) ? gmRecordAcct(gm).name : '（先添加账号）');
+
+  // 代充面板（多档位跨游戏共享冷却：Q币按人头算，不分游戏）
+  const ruleChans = [];
+  g.games.forEach(x => x.channels.forEach(c => {
+    if (c.rule && (c.rule.coolDays || c.rule.weekMax || c.rule.minFace || c.rule.maxFace)) ruleChans.push({ c: c, gname: x.name });
+  }));
   const qbBox = $('#gmQbBox');
   if (!ruleChans.length) { qbBox.hidden = true; }
   else {
     qbBox.hidden = false;
     const now = Date.now();
     let html = '';
-    const cdChans = ruleChans.filter(c => c.rule.coolDays);
+    const cdChans = ruleChans.filter(x => x.c.rule.coolDays);
     if (cdChans.length) {
-      const cdDays = Math.max.apply(null, cdChans.map(c => c.rule.coolDays));
-      const cdArr = g.entries.filter(e => e.kind === 'charge' && cdChans.some(c => c.id === e.chanId))
+      const cdDays = Math.max.apply(null, cdChans.map(x => x.c.rule.coolDays));
+      const cdIds = cdChans.map(x => x.c.id);
+      const cdArr = g.entries.filter(e => e.kind === 'charge' && cdIds.indexOf(e.chanId) >= 0)
         .map(e => new Date(e.arrival || (e.date + 'T12:00')).getTime()).filter(t => !isNaN(t));
       const last = cdArr.length ? Math.max.apply(null, cdArr) : 0;
       if (!last) html += '<div style="color:var(--muted)">还没有代充记录，随时可进</div>';
@@ -2484,11 +2576,12 @@ function renderGame() {
           : '<div style="color:var(--warn)">⏳ 最早 ' + gmFmtDT(next) + ' 可进下一笔（上次到账 ' + gmFmtDT(last) + '，满 ' + cdDays + ' 天整）</div>';
       }
     }
-    ruleChans.forEach(c => {
+    const multiGame = g.games.length > 1;
+    ruleChans.forEach(x => {
+      const c = x.c, r = c.rule;
       const arr = g.entries.filter(e => e.kind === 'charge' && e.chanId === c.id).map(e => new Date(e.arrival || (e.date + 'T12:00')).getTime()).filter(t => !isNaN(t));
       const week = arr.filter(t => t > now - 7 * 864e5 && t <= now).length;
-      const r = c.rule;
-      html += '<div><b>' + esc(c.name) + '</b> · ' + (Math.round((c.rate || 1) * 1000) / 10) + ' 折' +
+      html += '<div><b>' + esc((multiGame ? x.gname + '·' : '') + c.name) + '</b> · ' + (Math.round((c.rate || 1) * 1000) / 10) + ' 折' +
         ((r.minFace || r.maxFace) ? ' · 面值 ' + (r.minFace || 1) + '~' + (r.maxFace || '∞') : '') +
         (r.deposit ? ' · 押 ' + r.deposit : '') +
         (r.weekMax ? ' · 近 7 天 <b style="color:' + (week >= r.weekMax ? 'var(--bad)' : 'inherit') + '">' + week + '/' + r.weekMax + '</b>' : '') +
@@ -2497,32 +2590,39 @@ function renderGame() {
     $('#gmQbInfo').innerHTML = html;
   }
 
-  // 渠道下拉
+  // 渠道下拉 / 返利勾选（当前游戏）
   const sel = $('#gmChan');
   const cur = sel.value;
-  sel.innerHTML = g.channels.map(c => '<option value="' + c.id + '">' + esc(c.name) + (c.rate != null && c.rate < 1 ? '（' + Math.round(c.rate * 100) + ' 折）' : '') + '</option>').join('');
-  if (cur && g.channels.some(c => c.id === cur)) sel.value = cur;
+  sel.innerHTML = gm.channels.map(c => '<option value="' + c.id + '">' + esc(c.name) + (c.rate != null && c.rate < 1 ? '（' + Math.round(c.rate * 1000) / 10 + ' 折）' : '') + '</option>').join('');
+  if (cur && gm.channels.some(c => c.id === cur)) sel.value = cur;
 
-  // 返利勾选
-  $('#gmBonusBox').innerHTML = g.bonuses.length
-    ? g.bonuses.map(b => '<label class="train-row"><input type="checkbox" class="gm-bonus" value="' + b.id + '"/> ' + esc(b.name) +
+  const keepBon = $all('#gmBonusBox input:checked').map(i => i.value); // 重绘后保留勾选
+  $('#gmBonusBox').innerHTML = gm.bonuses.length
+    ? gm.bonuses.map(b => '<label class="train-row"><input type="checkbox" class="gm-bonus" value="' + b.id + '"' + (keepBon.indexOf(b.id) >= 0 ? ' checked' : '') + '/> ' + esc(b.name) +
       '（' + (b.kind === 'cash' ? '返现 ' : '返券 ') + (b.unit === 'pct' ? b.value + '%' : b.value + ' 元') + '）</label>').join('')
     : '<div class="chart-note">还没有返利选项，到下方「返利选项管理」添加</div>';
 
-  // 流水（新在上）
+  // 流水（当前范围，新在上）
   const box = $('#gmList');
-  if (!g.entries.length) box.innerHTML = '<div class="empty">还没有记录</div>';
+  if (!scopeEntries.length) box.innerHTML = '<div class="empty">还没有记录</div>';
   else {
-    const rows = g.entries.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const rows = scopeEntries.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     box.innerHTML = rows.map(e => {
+      const who = (!acct && e.accountName) ? ' · ' + esc(e.accountName) : '';
       if (e.kind === 'charge') {
         return '<div class="gm-row"><div class="gm-main"><div>' + esc(e.chanName) + ' · 面值 ' + fmtMoney(e.face) + '</div>' +
-          '<div class="gm-sub">' + (e.date || '') + (e.bonusNames && e.bonusNames.length ? ' · ' + esc(e.bonusNames.join('、')) : '') + '</div></div>' +
+          '<div class="gm-sub">' + (e.date || '') + who + (e.bonusNames && e.bonusNames.length ? ' · ' + esc(e.bonusNames.join('、')) : '') + '</div></div>' +
           '<div class="gm-amt">实付 ' + fmtMoney(e.paid) + '<div class="gm-sub" style="text-align:right">到手 ' + fmtMoney(e.got) + '</div></div>' +
           '<button class="del" data-gm="' + e.id + '">×</button></div>';
       }
+      if (e.kind === 'trade') {
+        return '<div class="gm-row"><div class="gm-main"><div>' + (e.tradeType === 'buy' ? '买号' : '卖号') + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
+          '<div class="gm-sub">' + (e.date || '') + who + '</div></div>' +
+          '<div class="gm-amt' + (e.tradeType === 'sell' ? ' in' : '') + '">' + (e.tradeType === 'buy' ? '成本 ' : '回血 ') + fmtMoney(e.amount) + '</div>' +
+          '<button class="del" data-gm="' + e.id + '">×</button></div>';
+      }
       return '<div class="gm-row"><div class="gm-main"><div>' + (e.gainType === 'cash' ? '回血·卖成现金' : '回血·卖成绑定点券') + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
-        '<div class="gm-sub">' + (e.date || '') + '</div></div>' +
+        '<div class="gm-sub">' + (e.date || '') + who + '</div></div>' +
         '<div class="gm-amt in">+' + fmtMoney(e.amount) + '</div>' +
         '<button class="del" data-gm="' + e.id + '">×</button></div>';
     }).join('');
@@ -2533,36 +2633,47 @@ function renderGame() {
     });
   }
 
-  // 渠道管理（折扣可改，带规则的渠道不可删）
-  $('#gmChanList').innerHTML = g.channels.map(c =>
+  // 渠道管理（当前游戏；折扣可改，带规则的渠道不可删）
+  $('#gmChanList').innerHTML = gm.channels.map(c =>
     '<div class="opt-row"><span style="flex:1">' + esc(c.name) +
     (c.rule ? '<div class="gm-sub">' + gmRuleText(c.rule) + '</div>' : '') + '</span>' +
     '<input type="number" class="gm-rate" data-id="' + c.id + '" step="0.01" min="0.01" max="1" value="' + (c.rate == null ? 1 : c.rate) + '" style="width:74px;padding:6px;font-size:12px"/>' +
     (c.rule ? '' : '<button class="del" data-ch="' + c.id + '">×</button>') + '</div>').join('');
   $all('#gmChanList input.gm-rate').forEach(i => i.onchange = () => {
-    const gg = loadGame();
-    const ch = gg.channels.find(x => x.id === i.dataset.id);
+    const gg = loadGame(); const gm2 = gmCurGame(gg);
+    const ch = gm2.channels.find(x => x.id === i.dataset.id);
     if (ch) {
       ch.rate = Math.min(1, Math.max(0.01, parseFloat(i.value) || 1));
       saveGame(gg); renderGame(); toast('折扣已更新');
     }
   });
   $all('#gmChanList button.del').forEach(b => b.onclick = () => {
-    const gg = loadGame();
-    gg.channels = gg.channels.filter(x => x.id !== b.dataset.ch);
-    gg.rmDefault = (gg.rmDefault || []).concat([b.dataset.ch]);
+    const gg = loadGame(); const gm2 = gmCurGame(gg);
+    gm2.channels = gm2.channels.filter(x => x.id !== b.dataset.ch);
     saveGame(gg); renderGame(); toast('渠道已删除');
   });
 
-  // 返利选项管理
-  $('#gmBonusList').innerHTML = g.bonuses.length ? g.bonuses.map(b =>
-    '<div class="opt-row"><span style="flex:1">' + esc(b.name) + '</span><span class="gm-sub">' +
-    (b.kind === 'cash' ? '返现 ' : '返券 ') + (b.unit === 'pct' ? b.value + '%' : b.value + ' 元') + '</span>' +
+  // 返利选项管理（当前游戏；名称和数值都可直接改）
+  $('#gmBonusList').innerHTML = gm.bonuses.length ? gm.bonuses.map(b =>
+    '<div class="opt-row"><input type="text" class="gm-bn-name" data-id="' + b.id + '" value="' + esc(b.name) + '" style="flex:1;min-width:0;padding:6px;font-size:12px"/>' +
+    '<input type="number" class="gm-bn-val" data-id="' + b.id + '" step="0.01" value="' + b.value + '" style="width:66px;padding:6px;font-size:12px"/>' +
+    '<span class="gm-sub" style="white-space:nowrap">' + (b.kind === 'cash' ? '返现' : '返券') + '·' + (b.unit === 'pct' ? '%' : '元') + '</span>' +
     '<button class="del" data-bn="' + b.id + '">×</button></div>').join('') : '<div class="chart-note">还没有选项</div>';
+  $all('#gmBonusList input.gm-bn-name').forEach(i => i.onchange = () => {
+    const gg = loadGame(); const gm2 = gmCurGame(gg);
+    const b = gm2.bonuses.find(x => x.id === i.dataset.id);
+    if (b) { b.name = i.value.trim().slice(0, 30) || b.name; saveGame(gg); renderGame(); toast('已更新'); }
+  });
+  $all('#gmBonusList input.gm-bn-val').forEach(i => i.onchange = () => {
+    const gg = loadGame(); const gm2 = gmCurGame(gg);
+    const b = gm2.bonuses.find(x => x.id === i.dataset.id);
+    const v = parseFloat(i.value);
+    if (b && v > 0) { b.value = v; saveGame(gg); renderGame(); toast('数值已更新'); }
+    else { toast('数值要大于 0'); renderGame(); }
+  });
   $all('#gmBonusList button.del').forEach(b => b.onclick = () => {
-    const gg = loadGame();
-    gg.bonuses = gg.bonuses.filter(x => x.id !== b.dataset.bn);
-    gg.rmDefault = (gg.rmDefault || []).concat([b.dataset.bn]);
+    const gg = loadGame(); const gm2 = gmCurGame(gg);
+    gm2.bonuses = gm2.bonuses.filter(x => x.id !== b.dataset.bn);
     saveGame(gg); renderGame(); toast('选项已删除');
   });
 
@@ -2571,10 +2682,11 @@ function renderGame() {
 
 function gmPreview() {
   const g = loadGame();
+  const gm = gmCurGame(g);
   const face = parseFloat($('#gmFace').value) || 0;
-  const chan = g.channels.find(c => c.id === $('#gmChan').value);
+  const chan = gm.channels.find(c => c.id === $('#gmChan').value);
   const ids = $all('#gmBonusBox input:checked').map(i => i.value);
-  const bonuses = g.bonuses.filter(b => ids.indexOf(b.id) >= 0);
+  const bonuses = gm.bonuses.filter(b => ids.indexOf(b.id) >= 0);
   if (!face) { $('#gmPreview').textContent = '实付 — · 到手 —'; return; }
   const r = gmCalcCharge(face, chan, bonuses);
   $('#gmPreview').textContent = '实付 ' + fmtMoney(r.paid) + ' 元 · 到手 ' + fmtMoney(r.got) + ' 元标价 · 本笔 ' + gmRateText(r.paid / r.got);
@@ -2586,20 +2698,52 @@ function initGame() {
   $('#gmChan').onchange = gmPreview;
   $('#gmBonusBox').addEventListener('change', gmPreview);
 
-  $('#gmAdd').onclick = () => {
+  // 新游戏：复制当前游戏的渠道+返利做模板
+  $('#gmGameAdd').onclick = () => {
     const g = loadGame();
+    const name = ($('#gmNewGameName').value || '').trim();
+    if (!name) { toast('填游戏名'); return; }
+    const cfg = gmCopyCfg(gmCurGame(g));
+    const game = { id: uid('gg'), name: name.slice(0, 12), sel: 'all', accounts: [{ id: uid('ga'), name: '主账号' }], channels: cfg.channels, bonuses: cfg.bonuses };
+    g.games.push(game);
+    g.selectedGame = game.id;
+    saveGame(g);
+    $('#gmNewGameName').value = '';
+    renderGame();
+    toast('已添加「' + game.name + '」，模板已复制，改改数值就能用');
+  };
+
+  // 新账号
+  $('#gmAcctAdd').onclick = () => {
+    const g = loadGame(); const gm = gmCurGame(g);
+    const name = ($('#gmNewAcctName').value || '').trim();
+    if (!name) { toast('填账号名'); return; }
+    const a = { id: uid('ga'), name: name.slice(0, 12) };
+    gm.accounts.push(a); gm.sel = a.id;
+    saveGame(g);
+    $('#gmNewAcctName').value = '';
+    renderGame();
+    toast('已添加账号「' + a.name + '」');
+  };
+
+  // 记一笔充值
+  $('#gmAdd').onclick = () => {
+    const g = loadGame(); const gm = gmCurGame(g);
+    const acct = gmRecordAcct(gm);
+    if (!acct) { toast('先添加账号'); return; }
     const face = parseFloat($('#gmFace').value) || 0;
     if (face <= 0) { toast('先填面值'); return; }
-    const chan = g.channels.find(c => c.id === $('#gmChan').value);
+    const chan = gm.channels.find(c => c.id === $('#gmChan').value);
     if (!chan) { toast('先选渠道'); return; }
     if (chan.rule && chan.rule.minFace && face < chan.rule.minFace) { toast(chan.name + ' 面值 ' + chan.rule.minFace + ' 元起'); return; }
     if (chan.rule && chan.rule.maxFace && face > chan.rule.maxFace) { toast(chan.name + ' 单笔最多 ' + chan.rule.maxFace + ' 元标价，换高档位'); return; }
     const ids = $all('#gmBonusBox input:checked').map(i => i.value);
-    const bonuses = g.bonuses.filter(b => ids.indexOf(b.id) >= 0);
+    const bonuses = gm.bonuses.filter(b => ids.indexOf(b.id) >= 0);
     const r = gmCalcCharge(face, chan, bonuses);
     const arrival = $('#gmArrival').value || '';
     g.entries.push({
-      id: uid('ge'), kind: 'charge', date: (arrival.slice(0, 10) || todayISO()), arrival: arrival,
+      id: uid('ge'), kind: 'charge', gameId: gm.id, accountId: acct.id, accountName: acct.name,
+      date: (arrival.slice(0, 10) || todayISO()), arrival: arrival,
       face: face, chanId: chan.id, chanName: chan.name,
       bonusIds: ids, bonusNames: bonuses.map(b => b.name),
       paid: r.paid, got: r.got, createdAt: Date.now()
@@ -2611,12 +2755,16 @@ function initGame() {
     toast('已记：实付 ' + fmtMoney(r.paid) + '，到手 ' + fmtMoney(r.got));
   };
 
+  // 回血
   $('#gmGainAdd').onclick = () => {
-    const g = loadGame();
+    const g = loadGame(); const gm = gmCurGame(g);
+    const acct = gmRecordAcct(gm);
+    if (!acct) { toast('先添加账号'); return; }
     const amt = parseFloat($('#gmGainAmt').value) || 0;
     if (amt <= 0) { toast('先填金额'); return; }
     g.entries.push({
-      id: uid('ge'), kind: 'gain', gainType: $('#gmGainType').value,
+      id: uid('ge'), kind: 'gain', gameId: gm.id, accountId: acct.id, accountName: acct.name,
+      gainType: $('#gmGainType').value,
       amount: Math.round(amt * 100) / 100, note: ($('#gmGainNote').value || '').trim(),
       date: todayISO(), createdAt: Date.now()
     });
@@ -2626,36 +2774,57 @@ function initGame() {
     toast('回血已记');
   };
 
+  // 账号买卖（净投入 = 充值 + 买号 − 卖号）
+  $('#gmTradeAdd').onclick = () => {
+    const g = loadGame(); const gm = gmCurGame(g);
+    const acct = gmRecordAcct(gm);
+    if (!acct) { toast('先添加账号'); return; }
+    const amt = parseFloat($('#gmTradeAmt').value) || 0;
+    if (amt <= 0) { toast('先填金额'); return; }
+    g.entries.push({
+      id: uid('ge'), kind: 'trade', gameId: gm.id, accountId: acct.id, accountName: acct.name,
+      tradeType: $('#gmTradeType').value,
+      amount: Math.round(amt * 100) / 100, note: ($('#gmTradeNote').value || '').trim(),
+      date: todayISO(), createdAt: Date.now()
+    });
+    saveGame(g);
+    $('#gmTradeAmt').value = ''; $('#gmTradeNote').value = '';
+    renderGame();
+    toast('账号交易已记');
+  };
+
+  // 添加渠道（作用于当前游戏）
   $('#gmChanAdd').onclick = () => {
-    const g = loadGame();
+    const g = loadGame(); const gm = gmCurGame(g);
     const name = ($('#gmNewChanName').value || '').trim();
     const rate = parseFloat($('#gmNewChanRate').value);
     if (!name) { toast('填渠道名'); return; }
     if (!(rate > 0 && rate <= 1)) { toast('折扣填 0~1（86 折填 0.86）'); return; }
-    g.channels.push({ id: uid('gc'), name: name, rate: rate });
+    gm.channels.push({ id: uid('gc'), name: name, rate: rate });
     saveGame(g);
     $('#gmNewChanName').value = ''; $('#gmNewChanRate').value = '';
     renderGame();
     toast('渠道已添加');
   };
 
+  // 添加返利选项（作用于当前游戏；新折扣形式也走这里）
   $('#gmBonusAdd').onclick = () => {
-    const g = loadGame();
+    const g = loadGame(); const gm = gmCurGame(g);
     const name = ($('#gmNewBonusName').value || '').trim();
     const val = parseFloat($('#gmNewBonusVal').value);
     if (!name) { toast('填选项名'); return; }
     if (!(val > 0)) { toast('填数值'); return; }
-    g.bonuses.push({ id: uid('gb'), name: name, kind: $('#gmNewBonusKind').value, unit: $('#gmNewBonusUnit').value, value: val });
+    gm.bonuses.push({ id: uid('gb'), name: name, kind: $('#gmNewBonusKind').value, unit: $('#gmNewBonusUnit').value, value: val });
     saveGame(g);
     $('#gmNewBonusName').value = ''; $('#gmNewBonusVal').value = '';
     renderGame();
     toast('选项已添加');
   };
 
-  // 配置导入/导出（价格表图片 → Claude 识图生成 JSON → 一键导入）
+  // 配置导入/导出（作用于当前游戏；同 id 覆盖更新，价格表换了就重导一次）
   $('#gmCfgExport').onclick = () => {
-    const g = loadGame();
-    downloadJSON({ app: 'expense-game-cfg', version: 1, exportedAt: new Date().toISOString(), name: '游戏折扣配置', channels: g.channels, bonuses: g.bonuses }, '游戏折扣配置-' + todayISO().replace(/-/g, '') + '.json');
+    const g = loadGame(); const gm = gmCurGame(g);
+    downloadJSON({ app: 'expense-game-cfg', version: 1, exportedAt: new Date().toISOString(), name: gm.name + ' 配置', channels: gm.channels, bonuses: gm.bonuses }, gm.name + '-折扣配置-' + todayISO().replace(/-/g, '') + '.json');
     toast('配置已导出');
   };
   $('#gmCfgImport').onclick = () => $('#gmCfgInput').click();
@@ -2669,12 +2838,22 @@ function initGame() {
         const chs = (doc && doc.channels) || [];
         const bns = (doc && doc.bonuses) || [];
         if (!Array.isArray(chs) || !Array.isArray(bns) || (!chs.length && !bns.length)) { toast('配置文件格式不对'); return; }
-        const g = loadGame();
+        const g = loadGame(); const gm = gmCurGame(g);
         let n = 0;
-        chs.forEach(x => { if (x && x.id && x.name && !g.channels.some(y => y.id === x.id)) { g.channels.push(x); n++; } });
-        bns.forEach(x => { if (x && x.id && x.name && !g.bonuses.some(y => y.id === x.id)) { g.bonuses.push(x); n++; } });
+        chs.forEach(x => {
+          if (!x || !x.id || !x.name) return;
+          const i = gm.channels.findIndex(y => y.id === x.id);
+          if (i >= 0) gm.channels[i] = x; else gm.channels.push(x);
+          n++;
+        });
+        bns.forEach(x => {
+          if (!x || !x.id || !x.name) return;
+          const i = gm.bonuses.findIndex(y => y.id === x.id);
+          if (i >= 0) gm.bonuses[i] = x; else gm.bonuses.push(x);
+          n++;
+        });
         saveGame(g); renderGame();
-        toast('配置已导入：新增 ' + n + ' 项');
+        toast('配置已导入「' + gm.name + '」：新增/更新 ' + n + ' 项');
       } catch (err) { toast('配置文件不是有效 JSON'); }
       e.target.value = '';
     };

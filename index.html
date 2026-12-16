@@ -183,8 +183,23 @@
     <div class="hero">
       <div class="date">当前点券平均折扣</div>
       <div class="kcal-big"><span id="gmRate">—</span><em>折</em></div>
-      <div class="kcal-sub" id="gmSub">净现金 0 元 · 到手标价 0 元</div>
+      <div class="kcal-sub" id="gmSub">净投入 0 元 · 到手标价 0 元</div>
       <div class="badge" id="gmBadge">记一笔充值，折扣自动算</div>
+    </div>
+
+    <div class="card">
+      <h2>游戏 / 账号</h2>
+      <div class="chips" id="gmGameChips" style="margin-bottom:8px"></div>
+      <div class="chips" id="gmAcctChips" style="margin-bottom:10px"></div>
+      <div class="grid g2">
+        <input type="text" id="gmNewGameName" placeholder="新游戏名，如：万象棋"/>
+        <button class="btn ghost" id="gmGameAdd">添加游戏</button>
+      </div>
+      <div class="grid g2" style="margin-top:8px">
+        <input type="text" id="gmNewAcctName" placeholder="新账号名，如：小号"/>
+        <button class="btn ghost" id="gmAcctAdd">添加账号</button>
+      </div>
+      <div class="chart-note">新游戏自动复制当前游戏的渠道和返利做模板，改改数值就能用。✎ 改名，✕ 删账号（旧流水保留）。</div>
     </div>
 
     <div class="card" id="gmQbBox" hidden>
@@ -194,6 +209,7 @@
 
     <div class="card">
       <h2>记一笔充值</h2>
+      <div class="chart-note" id="gmScope">记到：—</div>
       <div class="grid g2">
         <div class="field"><label>面值（元标价）</label><input type="number" id="gmFace" step="1" placeholder="如 150"/></div>
         <div class="field"><label>渠道</label><select id="gmChan"></select></div>
@@ -219,7 +235,20 @@
       </div>
       <div class="field"><label>备注（可选）</label><input type="text" id="gmGainNote" placeholder="如：卖星彩"/></div>
       <button class="btn ghost" id="gmGainAdd">记一笔回血</button>
-      <div class="chart-note">卖成现金 = 冲减净现金；卖成绑定点券 = 计入到手标价。两笔账都会拉低你的平均折扣。</div>
+      <div class="chart-note">卖成现金 = 冲减净投入；卖成绑定点券 = 计入到手标价。两笔账都会拉低你的平均折扣。</div>
+    </div>
+
+    <div class="card">
+      <h2>账号买卖</h2>
+      <div class="grid g2">
+        <div class="field"><label>类型</label>
+          <select id="gmTradeType"><option value="buy">买号（计入成本）</option><option value="sell">卖号（回血）</option></select>
+        </div>
+        <div class="field"><label>金额（元）</label><input type="number" id="gmTradeAmt" step="1" placeholder="如 2000"/></div>
+      </div>
+      <div class="field"><label>备注（可选）</label><input type="text" id="gmTradeNote" placeholder="如：收的万象棋号"/></div>
+      <button class="btn ghost" id="gmTradeAdd">记一账号交易</button>
+      <div class="chart-note">口径：净投入 = 充值实付 + 买号 − 回血现金 − 卖号（买号 2000 + 充 500 − 卖 2300 = 净亏 200）。</div>
     </div>
 
     <div class="card">
@@ -228,8 +257,8 @@
     </div>
 
     <div class="card">
-      <h2>渠道管理</h2>
-      <div class="chart-note">折扣填 0~1，86 折填 0.86。Q币 渠道自带代充规则不可删。</div>
+      <h2>渠道管理（当前游戏）</h2>
+      <div class="chart-note">折扣填 0~1，86 折填 0.86，随时可改。带代充规则的渠道不可删。</div>
       <div id="gmChanList"></div>
       <div class="grid g2" style="margin-top:8px">
         <input type="text" id="gmNewChanName" placeholder="渠道名，如：代送"/>
@@ -241,14 +270,14 @@
         <button class="btn ghost" id="gmCfgImport">导入配置</button>
       </div>
       <input type="file" id="gmCfgInput" accept=".json" hidden/>
-      <div class="chart-note">代充价格表图片发给 Claude → 生成配置文件 → 这里点「导入配置」，档位 / 折扣 / 押金全部自动填好，免手动输入。</div>
+      <div class="chart-note">代充价格表图片发给 Claude → 生成配置文件 → 点「导入配置」（作用于当前游戏，同档位自动更新）。</div>
     </div>
 
     <div class="card">
-      <h2>返利选项管理</h2>
-      <div class="chart-note">返现 = 直接减实付；返券/赠品 = 加到手标价。百分比按面值算，固定额按元算。</div>
+      <h2>返利选项管理（当前游戏）</h2>
+      <div class="chart-note">名称和数值都能直接点开改；新折扣形式在这里加。返现 = 减实付；返券/赠品 = 加到手标价。</div>
       <div id="gmBonusList"></div>
-      <div class="field" style="margin-top:8px"><input type="text" id="gmNewBonusName" placeholder="选项名，如：App Store 充 1000 送 100"/></div>
+      <div class="field" style="margin-top:8px"><input type="text" id="gmNewBonusName" placeholder="选项名，如：万象棋充值送夺宝币"/></div>
       <div class="grid g2">
         <select id="gmNewBonusKind"><option value="bonus">返券/赠品（加到手）</option><option value="cash">返现（减实付）</option></select>
         <select id="gmNewBonusUnit"><option value="pct">按面值百分比</option><option value="fix">固定金额</option></select>
@@ -334,8 +363,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261216a"></script>
-<script src="parse.js?v=20261216a"></script>
-<script src="app.js?v=20261216a"></script>
+<script src="rules-seed.js?v=20261216b"></script>
+<script src="parse.js?v=20261216b"></script>
+<script src="app.js?v=20261216b"></script>
 </body>
 </html>

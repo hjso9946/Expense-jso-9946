@@ -188,7 +188,7 @@
     </div>
 
     <div class="card" id="gmQbBox" hidden>
-      <h2>Q币代充</h2>
+      <h2>代充档位（Q币 / 点券）</h2>
       <div id="gmQbInfo" style="font-size:13px;line-height:2"></div>
     </div>
 
@@ -236,6 +236,12 @@
         <input type="number" id="gmNewChanRate" step="0.01" min="0.01" max="1" placeholder="折扣 0.86"/>
       </div>
       <button class="btn ghost" id="gmChanAdd" style="margin-top:8px">添加渠道</button>
+      <div class="grid g2" style="margin-top:12px">
+        <button class="btn ghost" id="gmCfgExport">导出配置</button>
+        <button class="btn ghost" id="gmCfgImport">导入配置</button>
+      </div>
+      <input type="file" id="gmCfgInput" accept=".json" hidden/>
+      <div class="chart-note">代充价格表图片发给 Claude → 生成配置文件 → 这里点「导入配置」，档位 / 折扣 / 押金全部自动填好，免手动输入。</div>
     </div>
 
     <div class="card">
@@ -328,8 +334,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261215a"></script>
-<script src="parse.js?v=20261215a"></script>
-<script src="app.js?v=20261215a"></script>
+<script src="rules-seed.js?v=20261216a"></script>
+<script src="parse.js?v=20261216a"></script>
+<script src="app.js?v=20261216a"></script>
 </body>
 </html>

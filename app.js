@@ -2402,7 +2402,10 @@ const GM_DEFAULT = {
     { id: 'gc-ds', name: '代送', rate: 1 }
   ],
   bonuses: [
-    { id: 'gb-app1000', name: 'App Store 充 1000 送 100', kind: 'bonus', unit: 'pct', value: 10 }
+    { id: 'gb-app1000', name: 'App Store 充 1000 送 100', kind: 'bonus', unit: 'pct', value: 10 },
+    { id: 'gb-wz-gift', name: '王者充值送点券（活动档位约 6%，以活动页为准）', kind: 'bonus', unit: 'pct', value: 6 },
+    { id: 'gb-camp-bind', name: '营地充值多送绑点（约 3%，以营地活动为准）', kind: 'bonus', unit: 'pct', value: 3 },
+    { id: 'gb-ios-gift', name: 'iOS 充值中心档位赠送（约 5.5%）', kind: 'bonus', unit: 'pct', value: 5.5 }
   ],
   entries: []
 };
@@ -2410,6 +2413,10 @@ function loadGame() {
   const g = loadLS(LS_GAME, null);
   if (!g || !Array.isArray(g.channels) || !Array.isArray(g.entries)) return JSON.parse(JSON.stringify(GM_DEFAULT));
   if (!Array.isArray(g.bonuses)) g.bonuses = [];
+  if (!Array.isArray(g.rmDefault)) g.rmDefault = [];
+  // 合并后来新增的默认选项/渠道（被用户删过的不复活）
+  GM_DEFAULT.channels.forEach(c => { if (g.rmDefault.indexOf(c.id) < 0 && !g.channels.some(x => x.id === c.id)) g.channels.push(JSON.parse(JSON.stringify(c))); });
+  GM_DEFAULT.bonuses.forEach(b => { if (g.rmDefault.indexOf(b.id) < 0 && !g.bonuses.some(x => x.id === b.id)) g.bonuses.push(JSON.parse(JSON.stringify(b))); });
   return g;
 }
 function saveGame(g) { saveLS(LS_GAME, g); }
@@ -2425,6 +2432,14 @@ function gmCalcCharge(face, chan, bonuses) {
   return { paid: Math.round(paid * 100) / 100, got: Math.round(got * 100) / 100 };
 }
 function gmRateText(r) { return r >= 1 ? '无折扣' : (Math.round(r * 1000) / 10) + ' 折'; }
+function gmRuleText(r) {
+  const parts = [];
+  if (r.minFace || r.maxFace) parts.push('面值 ' + (r.minFace || 1) + '~' + (r.maxFace || '∞'));
+  if (r.coolDays) parts.push('到账 ' + r.coolDays + ' 天冷却');
+  if (r.weekMax) parts.push('近 7 天限 ' + r.weekMax + ' 笔');
+  if (r.deposit) parts.push('押金 ' + r.deposit);
+  return '代充规则：' + (parts.join(' · ') || '无');
+}
 function gmNowInput() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
@@ -2447,29 +2462,37 @@ function renderGame() {
   $('#gmSub').textContent = '净现金 ' + fmtMoney(netCash) + ' 元 · 到手标价 ' + fmtMoney(gotTotal) + ' 元';
   $('#gmBadge').textContent = (nCharge || nGain) ? ('充值 ' + nCharge + ' 笔 · 回血 ' + nGain + ' 笔') : '记一笔充值，折扣自动算';
 
-  // Q币代充面板（带冷却/周限/押金规则的渠道）
-  const ruleChans = g.channels.filter(c => c.rule);
+  // 代充面板（多档位：各自限额/押金/周限；冷却按整个代充口径共享）
+  const ruleChans = g.channels.filter(c => c.rule && (c.rule.coolDays || c.rule.weekMax || c.rule.minFace || c.rule.maxFace));
   const qbBox = $('#gmQbBox');
   if (!ruleChans.length) { qbBox.hidden = true; }
   else {
     qbBox.hidden = false;
     const now = Date.now();
     let html = '';
-    ruleChans.forEach(c => {
-      const arr = g.entries.filter(e => e.kind === 'charge' && e.chanId === c.id)
+    const cdChans = ruleChans.filter(c => c.rule.coolDays);
+    if (cdChans.length) {
+      const cdDays = Math.max.apply(null, cdChans.map(c => c.rule.coolDays));
+      const cdArr = g.entries.filter(e => e.kind === 'charge' && cdChans.some(c => c.id === e.chanId))
         .map(e => new Date(e.arrival || (e.date + 'T12:00')).getTime()).filter(t => !isNaN(t));
-      const last = arr.length ? Math.max.apply(null, arr) : 0;
-      const week = arr.filter(t => t > now - 7 * 864e5 && t <= now).length;
-      html += '<div><b>' + esc(c.name) + '</b> · ' + c.rule.minFace + ' 元起 · ' + Math.round((c.rate || 1) * 100) + ' 折</div>';
-      if (!last) html += '<div style="color:var(--muted)">还没有记录，随时可进</div>';
+      const last = cdArr.length ? Math.max.apply(null, cdArr) : 0;
+      if (!last) html += '<div style="color:var(--muted)">还没有代充记录，随时可进</div>';
       else {
-        const next = last + c.rule.coolDays * 864e5;
+        const next = last + cdDays * 864e5;
         html += next <= now
           ? '<div style="color:var(--ok)">✅ 冷却已过，现在就能进下一笔</div>'
-          : '<div style="color:var(--warn)">⏳ 最早 ' + gmFmtDT(next) + ' 可进下一笔（上次到账 ' + gmFmtDT(last) + '，满 ' + c.rule.coolDays + ' 天整）</div>';
+          : '<div style="color:var(--warn)">⏳ 最早 ' + gmFmtDT(next) + ' 可进下一笔（上次到账 ' + gmFmtDT(last) + '，满 ' + cdDays + ' 天整）</div>';
       }
-      html += '<div style="color:' + (week >= c.rule.weekMax ? 'var(--bad)' : 'var(--muted)') + '">近 7 天 ' + week + ' / ' + c.rule.weekMax + ' 笔' +
-        (week >= c.rule.weekMax ? '（额度已满）' : '') + ' · 押金 ' + c.rule.deposit + ' 元/笔</div>';
+    }
+    ruleChans.forEach(c => {
+      const arr = g.entries.filter(e => e.kind === 'charge' && e.chanId === c.id).map(e => new Date(e.arrival || (e.date + 'T12:00')).getTime()).filter(t => !isNaN(t));
+      const week = arr.filter(t => t > now - 7 * 864e5 && t <= now).length;
+      const r = c.rule;
+      html += '<div><b>' + esc(c.name) + '</b> · ' + (Math.round((c.rate || 1) * 1000) / 10) + ' 折' +
+        ((r.minFace || r.maxFace) ? ' · 面值 ' + (r.minFace || 1) + '~' + (r.maxFace || '∞') : '') +
+        (r.deposit ? ' · 押 ' + r.deposit : '') +
+        (r.weekMax ? ' · 近 7 天 <b style="color:' + (week >= r.weekMax ? 'var(--bad)' : 'inherit') + '">' + week + '/' + r.weekMax + '</b>' : '') +
+        '</div>';
     });
     $('#gmQbInfo').innerHTML = html;
   }
@@ -2513,7 +2536,7 @@ function renderGame() {
   // 渠道管理（折扣可改，带规则的渠道不可删）
   $('#gmChanList').innerHTML = g.channels.map(c =>
     '<div class="opt-row"><span style="flex:1">' + esc(c.name) +
-    (c.rule ? '<div class="gm-sub">代充规则：' + c.rule.minFace + ' 元起 · 到账 ' + c.rule.coolDays + ' 天冷却 · 近 7 天限 ' + c.rule.weekMax + ' 笔 · 押金 ' + c.rule.deposit + '</div>' : '') + '</span>' +
+    (c.rule ? '<div class="gm-sub">' + gmRuleText(c.rule) + '</div>' : '') + '</span>' +
     '<input type="number" class="gm-rate" data-id="' + c.id + '" step="0.01" min="0.01" max="1" value="' + (c.rate == null ? 1 : c.rate) + '" style="width:74px;padding:6px;font-size:12px"/>' +
     (c.rule ? '' : '<button class="del" data-ch="' + c.id + '">×</button>') + '</div>').join('');
   $all('#gmChanList input.gm-rate').forEach(i => i.onchange = () => {
@@ -2527,6 +2550,7 @@ function renderGame() {
   $all('#gmChanList button.del').forEach(b => b.onclick = () => {
     const gg = loadGame();
     gg.channels = gg.channels.filter(x => x.id !== b.dataset.ch);
+    gg.rmDefault = (gg.rmDefault || []).concat([b.dataset.ch]);
     saveGame(gg); renderGame(); toast('渠道已删除');
   });
 
@@ -2538,6 +2562,7 @@ function renderGame() {
   $all('#gmBonusList button.del').forEach(b => b.onclick = () => {
     const gg = loadGame();
     gg.bonuses = gg.bonuses.filter(x => x.id !== b.dataset.bn);
+    gg.rmDefault = (gg.rmDefault || []).concat([b.dataset.bn]);
     saveGame(gg); renderGame(); toast('选项已删除');
   });
 
@@ -2567,7 +2592,8 @@ function initGame() {
     if (face <= 0) { toast('先填面值'); return; }
     const chan = g.channels.find(c => c.id === $('#gmChan').value);
     if (!chan) { toast('先选渠道'); return; }
-    if (chan.rule && face < chan.rule.minFace) { toast(chan.name + ' ' + chan.rule.minFace + ' 元起充'); return; }
+    if (chan.rule && chan.rule.minFace && face < chan.rule.minFace) { toast(chan.name + ' 面值 ' + chan.rule.minFace + ' 元起'); return; }
+    if (chan.rule && chan.rule.maxFace && face > chan.rule.maxFace) { toast(chan.name + ' 单笔最多 ' + chan.rule.maxFace + ' 元标价，换高档位'); return; }
     const ids = $all('#gmBonusBox input:checked').map(i => i.value);
     const bonuses = g.bonuses.filter(b => ids.indexOf(b.id) >= 0);
     const r = gmCalcCharge(face, chan, bonuses);
@@ -2624,6 +2650,35 @@ function initGame() {
     $('#gmNewBonusName').value = ''; $('#gmNewBonusVal').value = '';
     renderGame();
     toast('选项已添加');
+  };
+
+  // 配置导入/导出（价格表图片 → Claude 识图生成 JSON → 一键导入）
+  $('#gmCfgExport').onclick = () => {
+    const g = loadGame();
+    downloadJSON({ app: 'expense-game-cfg', version: 1, exportedAt: new Date().toISOString(), name: '游戏折扣配置', channels: g.channels, bonuses: g.bonuses }, '游戏折扣配置-' + todayISO().replace(/-/g, '') + '.json');
+    toast('配置已导出');
+  };
+  $('#gmCfgImport').onclick = () => $('#gmCfgInput').click();
+  $('#gmCfgInput').onchange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const doc = JSON.parse(rd.result);
+        const chs = (doc && doc.channels) || [];
+        const bns = (doc && doc.bonuses) || [];
+        if (!Array.isArray(chs) || !Array.isArray(bns) || (!chs.length && !bns.length)) { toast('配置文件格式不对'); return; }
+        const g = loadGame();
+        let n = 0;
+        chs.forEach(x => { if (x && x.id && x.name && !g.channels.some(y => y.id === x.id)) { g.channels.push(x); n++; } });
+        bns.forEach(x => { if (x && x.id && x.name && !g.bonuses.some(y => y.id === x.id)) { g.bonuses.push(x); n++; } });
+        saveGame(g); renderGame();
+        toast('配置已导入：新增 ' + n + ' 项');
+      } catch (err) { toast('配置文件不是有效 JSON'); }
+      e.target.value = '';
+    };
+    rd.readAsText(f);
   };
 
   renderGame();

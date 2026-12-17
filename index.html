@@ -200,6 +200,12 @@
           <button class="btn ghost" id="gmDepToggle">＋ 预存</button>
           <button class="btn ghost" id="gmDepScan">从账单识别预存</button>
         </div>
+        <div class="grid g2" style="margin-top:8px">
+          <button class="btn ghost" id="gmBillBtn">导入充值账单（JSON）</button>
+        </div>
+        <input type="file" id="gmBillInput" accept=".json" hidden/>
+        <div class="chart-note">充值账单截图发给 Claude 转成导入文件 → 这里选文件 → 预览勾选确认。Q币支付→扣 Q币 预存、微信/QQ钱包→现金直充、IAP→扣 App Store 预存（金额自动按批次算），面值从商品名认。</div>
+        <div class="card" id="gmBillPreview" hidden style="margin-top:8px"></div>
         <div class="card" id="gmDepForm" hidden style="margin-top:8px">
           <h2>记一笔预存</h2>
           <div class="grid g2">
@@ -220,6 +226,14 @@
       </div>
 
       <div id="gmGameCards"></div>
+      <div class="card" style="margin-top:10px">
+        <h2>消费曲线（全部游戏）</h2>
+        <div class="legend"><span><i style="background:#5b9dff"></i>实际（预存+现金充值+买号）</span><span><i style="background:#3dd68c"></i>净（扣回血/卖号）</span></div>
+        <canvas id="gmCurveGBars"></canvas>
+        <div class="legend"><span><i style="background:#5b9dff"></i>累计实际</span><span><i style="background:#3dd68c"></i>累计净</span></div>
+        <canvas id="gmCurveGLine"></canvas>
+        <div class="chart-note" id="gmCurveGNote"></div>
+      </div>
       <div class="grid g2" style="margin-top:10px">
         <input type="text" id="gmNewGameName" placeholder="新游戏名，如：万象棋"/>
         <button class="btn ghost" id="gmGameAdd">＋ 添加游戏</button>
@@ -289,6 +303,15 @@
       <div class="card">
         <h2>流水</h2>
         <div id="gmList"></div>
+
+      <div class="card" style="margin-top:10px">
+        <h2>消费曲线（本游戏 · 跟账号筛选）</h2>
+        <div class="legend"><span><i style="background:#5b9dff"></i>实际（充值成本+买号）</span><span><i style="background:#3dd68c"></i>净（扣回血/卖号）</span></div>
+        <canvas id="gmCurveDBars"></canvas>
+        <div class="legend"><span><i style="background:#5b9dff"></i>累计实际</span><span><i style="background:#3dd68c"></i>累计净</span></div>
+        <canvas id="gmCurveDLine"></canvas>
+        <div class="chart-note" id="gmCurveDNote"></div>
+      </div>
       </div>
 
       <details class="card"><summary style="cursor:pointer;font-weight:600">▸ 回血（卖道具）</summary>
@@ -434,8 +457,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261217b"></script>
-<script src="parse.js?v=20261217b"></script>
-<script src="app.js?v=20261217b"></script>
+<script src="rules-seed.js?v=20261217c"></script>
+<script src="parse.js?v=20261217c"></script>
+<script src="app.js?v=20261217c"></script>
 </body>
 </html>

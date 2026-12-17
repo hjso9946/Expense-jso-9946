@@ -1514,6 +1514,7 @@ function importBackup(text) {
   if (!d || !Array.isArray(d.tx)) { toast('备份格式不对'); return; }
   const added = mergeBackupData(d);
   // 游戏账本合并（游戏/账号/流水按 id 并集，不覆盖本地）
+  let gameAdded = 0;
   if (d.game && Array.isArray(d.game.entries)) {
     const g = loadGame();
     (d.game.games || []).forEach(x => {
@@ -1531,6 +1532,7 @@ function importBackup(text) {
         e2.accountName = e2.accountName || g.games[0].accounts[0].name;
       }
       g.entries.push(e2);
+      gameAdded++;
     });
     // 旧版扁平备份兼容：渠道/选项并入第一个游戏
     const g0 = g.games[0];
@@ -1543,7 +1545,10 @@ function importBackup(text) {
     });
     saveGame(g);
   }
-  toast('导入完成：新增 ' + added + ' 笔（跳过重复）');
+  // 游戏账本的笔数要单独说（日常账目为 0 时只报「新增 0 笔」像没反应）
+  toast((added || gameAdded)
+    ? '导入完成：日常账目新增 ' + added + ' 笔' + (d.game ? ' · 游戏账本新增 ' + gameAdded + ' 笔（在「游戏」tab 查看）' : '') + '（跳过重复）'
+    : '导入完成：没有新记录（这份备份的记录之前已经导入过）');
   renderList();
 }
 

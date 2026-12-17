@@ -3090,7 +3090,9 @@ function gmBillStage(g, pick, faceEdits) {
   const added = [];
   const ts = (r) => new Date((r.date + 'T' + (r.time || '12:00')).replace(/-/g, '/')).getTime() || Date.now();
   pick.forEach(r => {
-    if (faceEdits[r.i] != null) { r.face = faceEdits[r.i]; r.check = false; r.fp = gmBillFp(r); }
+    // 只有面值真被改过才算人工修正（没动过的输入框值=自动值，不能把「待核对」标清掉）
+    const fe = faceEdits[r.i];
+    if (fe != null && Math.abs(fe - (r.face || 0)) > 0.001) { r.face = fe; r.check = false; r.fp = gmBillFp(r); }
   });
   const queue = pick.filter(r => {
     fpCnt[r.fp] = (fpCnt[r.fp] || 0) + 1;

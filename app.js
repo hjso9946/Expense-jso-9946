@@ -2016,6 +2016,7 @@ tr.ok td{color:var(--ok)} tr.bad td{color:var(--bad)}
 .cat-del:hover{opacity:1}
 .chip:active{transform:scale(.97)}
 input[type=text],input[type=number],input[type=date],input[type=time],input[type=month],select{width:100%;background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--text);border-radius:12px;padding:12px;font-size:16px;outline:none}
+select option{background:#fff;color:#111}
 input:focus,select:focus{border-color:var(--accent)}
 label{display:block;font-size:11px;color:var(--muted);margin:0 0 6px}
 .field{margin-bottom:12px}

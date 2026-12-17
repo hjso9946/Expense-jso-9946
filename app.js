@@ -2932,7 +2932,7 @@ function gmBillAnalyze(doc) {
       // 勾回行来源没走过钱包匹配：补猜（Q币支付→qb、IAP/苹果→apple、微信/余额→现金）
       const s = (r.source || '') + ' ' + (r.product || '') + ' ' + (r.cp || '');
       if (/q\s*币|qq ?充值|购买 ?q币/i.test(s)) r.wallet = 'qb';
-      else if (/iap|苹果|app ?store/i.test(s)) r.wallet = 'apple';
+      else if (/iap|app ?store|苹果卡|苹果.{0,3}(?:充值|应用)/i.test(s)) r.wallet = 'apple'; // 同主规则：「苹果qq」「苹果16pro 手机壳」不算
     }
     if (pk.face > 0) { r.face = pk.face; r.billFace = r.billFace != null ? r.billFace : pk.face; r.check = false; } // 人工填原价/面值
     if (pk.gameId) r.pickGameId = pk.gameId;
@@ -3963,7 +3963,8 @@ function initGame() {
       // 有语义表头（交易时间/商品…）→ 真实导出；否则自由文本认行
       // 带引号的 CSV 用 RFC4180 解析（字段里有逗号不切坏）；纯文本/TSV 按分隔符认列
       doc = /交易时间|交易对方|商品说明|收\/支|交易单号/.test(t.slice(0, 4000))
-        ? gmBillRowsFromExport(/"/.test(t) ? parseCSV(t) : t.split(/\r?\n/).map(ln => ln.split(/\t|,|，/)), gname)
+        // 无引号文本：有 ASCII 逗号/制表符的按 CSV/TSV 切（中文逗号是商品名内容，不能切——「自动充值，官方直充」会错位）；纯中文逗号文本才按 ，切
+        ? gmBillRowsFromExport(/"/.test(t) ? parseCSV(t) : t.split(/\r?\n/).map(ln => /[\t,]/.test(ln) ? ln.split(/\t|,/) : ln.split(/，/)), gname)
         : gmParseBillText(t, gname);
     }
     if (doc.error) { toast(doc.error); return; }

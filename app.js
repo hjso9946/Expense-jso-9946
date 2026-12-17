@@ -2784,7 +2784,7 @@ function gmParseBillRows(doc) {
     if (/退款|关闭|失败/.test(status) || /不计/.test(dir)) {
       out.push({ i: i, skip: '状态「' + (status || dir) + '」不计', date: date, time: time, product: product, source: src, amount: r.amount, dir: dir }); return;
     }
-    const hit = (s) => /q\s*币|快充|点券|app\s*store|苹果|iap|王者|皮肤|天幕|代送|包花|直拍|steam|valve|充值卡|营地|心悦|和平精英|英雄联盟|游戏充值/i.test(s || '');
+    const hit = (s) => /q\s*币|q\s*号|点券|app\s*store|苹果卡|苹果.{0,3}(?:充值|应用)|iap|王者|皮肤|天幕|代送|包花|直拍|steam|valve|充值卡|营地|心悦|和平精英|英雄联盟|游戏充值/i.test(s || '');
     if (r.mustGame && !hit(product + ' ' + cp + ' ' + src)) {
       out.push({ i: i, skip: '非游戏消费（默认不记）', date: date, time: time, product: product, source: src, amount: r.amount, dir: dir }); return;
     }
@@ -2795,7 +2795,7 @@ function gmParseBillRows(doc) {
     // 来源独立匹配防互串（「Q币支付」含「币」，「苹果应用内支付」不含 IAP 字样）
     let wallet = null, kind = 'charge';
     if (/q\s*币|qq ?充值|购买 ?q币/i.test(src + ' ' + product)) wallet = 'qb';
-    else if (/iap|苹果|app ?store/i.test(src + ' ' + product + ' ' + cp)) wallet = 'apple';
+    else if (/iap|app ?store|苹果卡|苹果.{0,3}(?:充值|应用)/i.test(src + ' ' + product + ' ' + cp)) wallet = 'apple'; // 「苹果16pro 手机壳」「苹果qq」不算
     else if (/(^|[^路交])充值卡/i.test(product)) wallet = 'apple'; // App Store 充值卡 = App Store 预存
     else if (/微信|qq ?钱包|现金|余额|qpay|支付宝|零钱|余额宝|花呗|银行|储蓄卡|信用卡/i.test(src + ' ' + cp)) { /* 现金侧 */ }
     else if (!r.mustGame) { out.push({ i: i, skip: '来源「' + src + '」认不出', date: date, time: time, product: product, source: src, amount: r.amount, dir: dir }); return; }
@@ -2823,8 +2823,8 @@ function gmParseBillRows(doc) {
     }
     else if (pm) face = Math.round(parseFloat(pm[1]) / 10 * 100) / 100;
     else if (/一元福利/.test(product)) face = 1;
-    // 闲鱼 Q币代充认不出个数（Q号快充）：按 1:1 记面值待核对
-    if (face == null && /q\s*币|快充/i.test(product) && !/点券/.test(product) && /直充|充值|快充|代充/.test(product)) {
+    // 闲鱼 Q币代充认不出个数（Q号快充）：按 1:1 记面值待核对（要带 Q币/Q号 语境，防「快充底座」这类充电器误入）
+    if (face == null && /q\s*币|q\s*号/i.test(product) && !/点券/.test(product) && /直充|充值|快充|代充/.test(product)) {
       face = 0; dep = true; wallet = 'qb'; check = true;
     }
     if (face == null) { face = 0; check = true; }
@@ -3947,8 +3947,9 @@ function initGame() {
     }
     if (!doc) {
       // 有语义表头（交易时间/商品…）→ 真实导出；否则自由文本认行
+      // 带引号的 CSV 用 RFC4180 解析（字段里有逗号不切坏）；纯文本/TSV 按分隔符认列
       doc = /交易时间|交易对方|商品说明|收\/支|交易单号/.test(t.slice(0, 4000))
-        ? gmBillRowsFromExport(t.split(/\r?\n/).map(ln => ln.split(/\t|,|，/)), gname)
+        ? gmBillRowsFromExport(/"/.test(t) ? parseCSV(t) : t.split(/\r?\n/).map(ln => ln.split(/\t|,|，/)), gname)
         : gmParseBillText(t, gname);
     }
     if (doc.error) { toast(doc.error); return; }
@@ -3974,9 +3975,10 @@ function initGame() {
         gmBillPreviewRender();
         $('#gmBillPreview').scrollIntoView({ behavior: 'smooth', block: 'start' });
       } else {
-        const rd = new FileReader();
-        rd.onload = () => { gmBillLoad(rd.result); e.target.value = ''; };
-        rd.readAsText(f);
+        // 文本账单：编码兜底（支付宝 csv 是 GB18030，直接 readAsText 会乱码）
+        const buf = await f.arrayBuffer();
+        gmBillLoad(decodeBytes(buf).text);
+        e.target.value = '';
         return;
       }
     } catch (err) { toast('文件解析失败：' + String(err.message || err)); }

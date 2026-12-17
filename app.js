@@ -2707,6 +2707,19 @@ function gmBillRowsFromExport(rows2d, gameName) {
   };
   const rows = [];
   let map = null; // 表头行认出的列索引，后续数据行沿用（数据行里没有列名可认）
+  // 微信 xlsx 的时间列是 Excel 序列号（46373.605…）：认序列号并转成文本日期
+  const isDT = (v) => {
+    const s = String(v || '').trim();
+    return /\d{4}[-/]\d/.test(s) || (/^\d{4,5}(?:\.\d+)?$/.test(s) && parseFloat(s) > 20000 && parseFloat(s) < 80000);
+  };
+  const normDT = (v) => {
+    const s = String(v || '').trim();
+    if (/^\d{4,5}(?:\.\d+)?$/.test(s)) {
+      const n = parseFloat(s);
+      if (n > 20000 && n < 80000) { const d = excelSerialToDT(n); return d.date + ' ' + d.time; }
+    }
+    return s;
+  };
   (rows2d || []).forEach((cells) => {
     if (!cells || !cells.length) return;
     const cs = cells.map(c => (c == null ? '' : (typeof c === 'number' ? String(c) : String(c).trim())));
@@ -2731,10 +2744,10 @@ function gmBillRowsFromExport(rows2d, gameName) {
       return;
     }
     let matched = false;
-    if (map && /\d{4}[-/]\d/.test(cs[map.iH] || '')) {
+    if (map && isDT(cs[map.iH])) {
       // 有列映射：按表头位置取值（微信 xlsx / 支付宝 csv）
       matched = true;
-      dt = cs[map.iH];
+      dt = normDT(cs[map.iH]);
       product = map.iP >= 0 ? cs[map.iP] : '';
       source = map.iS >= 0 ? cs[map.iS] : '';
       amount = map.iA >= 0 && cs[map.iA] !== '' ? cs[map.iA] : null;
@@ -2742,15 +2755,16 @@ function gmBillRowsFromExport(rows2d, gameName) {
       if (map.iDir >= 0) dir = cs[map.iDir];
       if (map.iStat >= 0) status = cs[map.iStat];
       if (map.iCp >= 0) cp = cs[map.iCp];
-    } else if (/\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(cs[0] || '')) {
+    } else if (isDT(cs[0]) && /\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(normDT(cs[0]))) {
       // 无列映射的自由表格：第 1 格像日期就当 时间/商品/来源/金额
       matched = true;
+      dt = normDT(cs[0]);
       if (cs.length >= 12 && /^(支出|收入|其他)$/.test(cs[5] || '')) {
         // 12 列导出形状（支付宝明细去表头粘贴）：按支付宝列序取（cs[1] 是分类列，不是商品）
-        dt = cs[0]; product = cs[4] || ''; source = cs[7] || ''; amount = cs[6] !== '' ? cs[6] : null;
+        product = cs[4] || ''; source = cs[7] || ''; amount = cs[6] !== '' ? cs[6] : null;
         cp = cs[2] || ''; dir = cs[5] || ''; status = cs[8] || '';
       } else {
-        dt = cs[0]; product = cs[1] || ''; source = cs[2] || ''; amount = cs[3] !== '' ? cs[3] : null;
+        product = cs[1] || ''; source = cs[2] || ''; amount = cs[3] !== '' ? cs[3] : null;
       }
     }
     if (!matched) return;

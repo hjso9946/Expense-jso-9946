@@ -604,6 +604,7 @@ function commitImport() {
     const rec = {
       id: t.id || uid('w'),
       date: t.date, time: t.time, payee: t.payee, item: t.item,
+      typ: t.typ || '', // 交易类型/交易分类（游戏路由认「转账/扫二维码」语境用）
       amount: t.amount, direction: t.direction,
       category: category, catSource: catSource, catConfidence: t.catConfidence || 0,
       note: t.note, source: t.source, srcTxId: t.srcTxId,
@@ -617,7 +618,8 @@ function commitImport() {
     }
   });
   saveTx(list);
-  gmScanDeposits(); // 自动划分：账单里的 Q币 / App Store 充值行顺手记成预存
+  // 统一导入：日常全量已进账，这里跑游戏路由——认得出的游戏行自动归档进游戏账本，疑似行进「待归档」
+  const route = gmRouteFromBatch(list.filter(t => t.importBatch === batch));
   const meta = loadMeta();
   meta.lastBatch = batch;
   saveMeta(meta);
@@ -625,7 +627,9 @@ function commitImport() {
   $('#previewBox').hidden = true;
   $('#importInfo').textContent = '已导入 ' + list.filter(t => t.importBatch === batch).length + ' 笔（批次 ' + batch + '）';
   refreshUndoBtn();
-  toast('导入完成');
+  toast('导入完成' + (route.staged || route.pend
+    ? '：游戏自动归档 ' + route.staged + ' 笔' + (route.pend ? ' · 待归档 ' + route.pend + ' 笔（「游戏」tab 手动归档）' : '')
+    : ''));
   switchTab('list');
 }
 
@@ -1542,6 +1546,16 @@ function importBackup(text) {
     (Array.isArray(d.game.depSkip) ? d.game.depSkip : []).forEach(k => {
       g.depSkip = g.depSkip || [];
       if (k && g.depSkip.indexOf(k) < 0) g.depSkip.push(k);
+    });
+    // 待归档队列并集（id 并集）+ 已忽略墓碑并集
+    (Array.isArray(d.game.pend) ? d.game.pend : []).forEach(p => {
+      if (!p || !p.id) return;
+      g.pend = g.pend || [];
+      if (!g.pend.some(y => y.id === p.id)) g.pend.push(p);
+    });
+    Object.keys(d.game.pendSkip || {}).forEach(k => {
+      g.pendSkip = g.pendSkip || {};
+      if (!g.pendSkip[k]) g.pendSkip[k] = d.game.pendSkip[k];
     });
     saveGame(g);
   }
@@ -2617,6 +2631,8 @@ function gmScanDeposits() {
   const g = loadGame();
   const rates = [];
   g.games.forEach(x => (x.channels || []).forEach(c => { if (c.rate > 0 && c.rate < 1) rates.push(c.rate); }));
+  const keys = gmBillExistingFps(g);
+  const cnts = { fp: {}, no: {}, x: {} };
   let added = 0, updated = 0;
   txs.forEach(tx => {
     if (tx.direction === 'in') return;
@@ -2639,12 +2655,15 @@ function gmScanDeposits() {
       }
       return;
     }
+    // v10：单号/指纹/日期+金额任一已入账就不再建（统一导入路由器、待归档归档过的别重复识别）
+    const probe = { date: tx.date || todayISO(), wallet: wallet, paid: paid, billPaid: paid, no: String(tx.srcTxId || ''), fp: 'dep|' + (tx.date || todayISO()) + '|' + wallet + '|' + paid };
+    if (gmBillDupHit(keys, probe, cnts)) return;
     const inf = gmInferFace(paid, rates);
     g.entries.push({
       id: uid('dep'), kind: 'deposit', wallet: wallet,
       face: inf.face, paid: paid, rate: Math.round((paid / inf.face) * 10000) / 10000,
       check: inf.check, note: (tx.payee || '').slice(0, 20),
-      date: tx.date || todayISO(), srcTxId: key, createdAt: Date.now()
+      date: tx.date || todayISO(), srcTxId: key, billNo: String(tx.srcTxId || ''), createdAt: Date.now()
     });
     added++;
   });
@@ -2728,7 +2747,7 @@ function gmBillRowsFromExport(rows2d, gameName) {
   (rows2d || []).forEach((cells) => {
     if (!cells || !cells.length) return;
     const cs = cells.map(c => (c == null ? '' : (typeof c === 'number' ? String(c) : String(c).trim())));
-    let dt = '', product = '', source = '', amount = null, cp = '', dir = '', status = '', typ = '';
+    let dt = '', product = '', source = '', amount = null, cp = '', dir = '', status = '', typ = '', no = '';
     // 表头行：认语义列名，建列映射（含可选列），然后跳过
     let iH = -1, iP = -1, iS = -1, iA = -1;
     cs.forEach((c, j) => {
@@ -2744,7 +2763,8 @@ function gmBillRowsFromExport(rows2d, gameName) {
         iTyp: find(['交易类型', '分类', '交易分类']),
         iDir: find(['收/支', '收支']),
         iStat: find(['当前状态', '交易状态', '状态']),
-        iCp: find(['交易对方', '对方', '收款方'])
+        iCp: find(['交易对方', '对方', '收款方']),
+        iNo: find(['交易单号', '交易订单号'])
       };
       return;
     }
@@ -2760,6 +2780,7 @@ function gmBillRowsFromExport(rows2d, gameName) {
       if (map.iDir >= 0) dir = cs[map.iDir];
       if (map.iStat >= 0) status = cs[map.iStat];
       if (map.iCp >= 0) cp = cs[map.iCp];
+      if (map.iNo >= 0) no = cs[map.iNo];
     } else if (isDT(cs[0]) && /\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(normDT(cs[0]))) {
       // 无列映射的自由表格：第 1 格像日期就当 时间/商品/来源/金额
       matched = true;
@@ -2767,7 +2788,7 @@ function gmBillRowsFromExport(rows2d, gameName) {
       if (cs.length >= 12 && /^(支出|收入|其他)$/.test(cs[5] || '')) {
         // 12 列导出形状（支付宝明细去表头粘贴）：按支付宝列序取（cs[1] 是分类列，不是商品）
         product = cs[4] || ''; source = cs[7] || ''; amount = cs[6] !== '' ? cs[6] : null;
-        cp = cs[2] || ''; dir = cs[5] || ''; status = cs[8] || '';
+        cp = cs[2] || ''; dir = cs[5] || ''; status = cs[8] || ''; no = cs[9] || '';
       } else {
         product = cs[1] || ''; source = cs[2] || ''; amount = cs[3] !== '' ? cs[3] : null;
       }
@@ -2777,7 +2798,7 @@ function gmBillRowsFromExport(rows2d, gameName) {
     const isExport = !!(cp || dir || status);
     let prod = product;
     if (isExport && typ && prod.indexOf(typ) < 0) prod = (typ + ' ' + prod).trim();
-    rows.push({ dt: dt, product: prod, source: source, amount: amount, cp: cp, dir: dir, status: status, mustGame: isExport });
+    rows.push({ dt: dt, product: prod, source: source, amount: amount, cp: cp, dir: dir, status: status, no: no, mustGame: isExport });
   });
   if (!rows.length) return { error: '没认出账单行（需要 日期 + 商品 + 金额 列）' };
   return { app: 'expense-game-bill', version: 1, game: gameName || '', rows: rows };
@@ -2885,38 +2906,54 @@ function gmBillFp(x) {
   return 'chg|' + x.date + '|' + (x.wallet || 'cash') + '|' + bf + '|' + (bp == null ? 'na' : bp);
 }
 function gmBillExistingFps(g) {
-  // 收「键 → 已有笔数」：同键多笔（真实多次购买）逐笔挡，多出来的行才进
-  const fps = {};
-  const bump = (k) => { fps[k] = (fps[k] || 0) + 1; };
+  // 收「键 → 已有笔数」：同键多笔（真实多次购买）逐笔挡，多出来的行才进。
+  // 三套键一起算：fp（分析指纹）/ no（账单单号——改类型改面值也不变，最强）/ x（日期+账单金额，老数据没单号时兜底）
+  const keys = { fp: {}, no: {}, x: {} };
+  const bump = (m, k) => { if (k) m[k] = (m[k] || 0) + 1; };
   g.entries.forEach(e => {
+    const bp0 = e.billPaid != null ? e.billPaid : e.paid;
+    if (e.billNo) bump(keys.no, String(e.billNo));
+    if (bp0 != null) bump(keys.x, (e.date || '') + '|' + Math.round(bp0 * 100) / 100);
     if (e.kind === 'deposit') {
-      const bp = e.billPaid != null ? e.billPaid : e.paid;
-      bump('dep|' + (e.date || '') + '|' + e.wallet + '|' + bp);
+      bump(keys.fp, 'dep|' + (e.date || '') + '|' + e.wallet + '|' + bp0);
     }
     else if (e.kind === 'trade' && e.tradeType === 'sell' && e.billPaid != null) {
-      bump('sell|' + (e.date || '') + '|' + e.billPaid);
+      bump(keys.fp, 'sell|' + (e.date || '') + '|' + e.billPaid);
     }
     else if (e.kind === 'charge') {
       // 指纹用账单原价 billPaid（IAP 记 'na'）；手填 wallet 类没这字段 → 'na'，不跟账单行撞
       const bp = e.billPaid != null ? e.billPaid : (e.fund === 'qb' || e.fund === 'apple') ? 'na' : e.paid;
       const bf = e.billFace != null ? e.billFace : e.face;
-      bump('chg|' + (e.date || '') + '|' + (e.fund || 'cash') + '|' + bf + '|' + bp);
+      bump(keys.fp, 'chg|' + (e.date || '') + '|' + (e.fund || 'cash') + '|' + bf + '|' + bp);
     }
   });
-  return fps;
+  return keys;
+}
+/** 行的三套去重键 → 是否与已有记录对上（no > fp > x 全部按「同键多笔逐笔挡」计数） */
+function gmBillDupHit(keys, r, cnts) {
+  const nk = r.no ? String(r.no) : '';
+  const bpv = r.billPaid != null ? r.billPaid : r.paid;
+  const xk = bpv == null ? '' : (r.date + '|' + Math.round(bpv * 100) / 100);
+  if (nk) cnts.no[nk] = (cnts.no[nk] || 0) + 1;
+  cnts.fp[r.fp] = (cnts.fp[r.fp] || 0) + 1;
+  if (xk) cnts.x[xk] = (cnts.x[xk] || 0) + 1;
+  return (nk && cnts.no[nk] <= (keys.no[nk] || 0)) ||
+    (cnts.fp[r.fp] <= (keys.fp[r.fp] || 0)) ||
+    (xk && cnts.x[xk] <= (keys.x[xk] || 0));
 }
 function gmBillAnalyze(doc) {
   const p = gmParseBillRows(doc);
   if (p.error) return p;
   const g = loadGame();
-  const fps = gmBillExistingFps(g);
+  const keys = gmBillExistingFps(g);
   // 同键多笔（真实多次购买）：已有 N 笔挡前 N 行，多出来的进——批内重复不是 dup
-  const cnt = {};
+  const cnts = { fp: {}, no: {}, x: {} };
   const rows = p.rows.map(x => {
     const r = Object.assign({}, x);
     const src = ((doc && doc.rows) || [])[x.i] || {};
     const pk = src.pick || {};
     if (src.__ck != null) r.__ck = src.__ck;
+    if (src.no) r.no = src.no; // 账单单号：改类型改面值也不变，去重最强键
     if (src.__ck === true && r.skip) {
       // 人工勾回的跳过行（账单看不出游戏的闲鱼回血这类）：类型默认 收入→回血、支出→充值
       r.skip = null;
@@ -2939,14 +2976,13 @@ function gmBillAnalyze(doc) {
       if (/q\s*币|qq ?充值|购买 ?q币/i.test(s)) r.wallet = 'qb';
       else if (/iap|app ?store|苹果卡|苹果.{0,3}(?:充值|应用)/i.test(s)) r.wallet = 'apple'; // 同主规则：「苹果qq」「苹果16pro 手机壳」不算
     }
+    if (pk.wallet) r.wallet = pk.wallet === 'cash' ? null : pk.wallet; // 人工定资金（待归档归档时）
     if (pk.face > 0) { r.face = pk.face; r.billFace = r.billFace != null ? r.billFace : pk.face; r.check = false; } // 人工填原价/面值
     if (pk.gameId) r.pickGameId = pk.gameId;
     if (pk.acctId) r.pickAcctId = pk.acctId;
     r.fp = gmBillFp(r);
     if (r.skip) { r.dup = false; return r; }
-    cnt[r.fp] = (cnt[r.fp] || 0) + 1;
-    const have = fps[r.fp] || 0;
-    r.dup = cnt[r.fp] <= have;
+    r.dup = gmBillDupHit(keys, r, cnts); // no > fp > x 三键任一对上就算重（改类型/改面值也挡得住）
     return r;
   });
   return { rows: rows, game: doc && doc.game };
@@ -3090,8 +3126,8 @@ function gmBillFaceEdits(doc) {
 /** 账单行入账到 g.entries：预存先进账（FIFO 批次先在）→ 现金充值 → 钱包充值（IAP 金额按批次反推）。
     pick 已滤 skip/dup/未勾选。传真 g = 正式入账；传克隆 = 试算（回每行 entry，含 cost 快照）。 */
 function gmBillStage(g, pick, faceEdits) {
-  const fps = gmBillExistingFps(g);
-  const fpCnt = {};
+  const keys = gmBillExistingFps(g);
+  const cnts = { fp: {}, no: {}, x: {} };
   const added = [];
   const ts = (r) => new Date((r.date + 'T' + (r.time || '12:00')).replace(/-/g, '/')).getTime() || Date.now();
   pick.forEach(r => {
@@ -3099,17 +3135,14 @@ function gmBillStage(g, pick, faceEdits) {
     const fe = faceEdits[r.i];
     if (fe != null && Math.abs(fe - (r.face || 0)) > 0.001) { r.face = fe; r.check = false; r.fp = gmBillFp(r); }
   });
-  const queue = pick.filter(r => {
-    fpCnt[r.fp] = (fpCnt[r.fp] || 0) + 1;
-    return fpCnt[r.fp] > (fps[r.fp] || 0);
-  });
+  const queue = pick.filter(r => !gmBillDupHit(keys, r, cnts)); // no/fp/x 三键任一对上已有记录=重复，挡掉
   const byTime = (a, b) => ts(a) - ts(b);
   queue.filter(r => r.kind === 'deposit').slice().sort(byTime).forEach(r => {
     const entry = {
       id: uid('dep'), kind: 'deposit', wallet: r.wallet,
       face: r.face, paid: r.paid, rate: r.face > 0 ? Math.round((r.paid / r.face) * 10000) / 10000 : 1,
       check: !!r.check, note: (r.product || '').slice(0, 20),
-      date: r.date, srcTxId: 'bill:' + r.fp, billPaid: r.billPaid, createdAt: ts(r)
+      date: r.date, srcTxId: 'bill:' + r.fp, billNo: r.no || '', billPaid: r.billPaid, createdAt: ts(r)
     };
     g.entries.push(entry);
     added.push({ i: r.i, entry: entry });
@@ -3122,7 +3155,7 @@ function gmBillStage(g, pick, faceEdits) {
       id: uid('gt'), kind: 'trade', tradeType: 'sell', amount: r.paid == null ? 0 : r.paid,
       gameId: sg ? sg.id : '', accountId: sa ? sa.id : '', accountName: sa ? sa.name : '',
       note: (r.product || '').slice(0, 24), date: r.date,
-      billPaid: r.billPaid, srcTxId: 'bill:' + r.fp, createdAt: ts(r)
+      billPaid: r.billPaid, billNo: r.no || '', srcTxId: 'bill:' + r.fp, createdAt: ts(r)
     };
     g.entries.push(entry);
     added.push({ i: r.i, entry: entry });
@@ -3142,7 +3175,7 @@ function gmBillStage(g, pick, faceEdits) {
       chanName: r.wallet === 'qb' ? 'Q币余额' : r.wallet === 'apple' ? 'App Store 余额' : '账单直充',
       bonusIds: [], bonusNames: [], paid: paid == null ? 0 : paid, got: r.face,
       check: !!r.check,
-      billPaid: r.billPaid, billFace: r.billFace, billProduct: (r.product || '').slice(0, 30), createdAt: ts(r)
+      billPaid: r.billPaid, billFace: r.billFace, billNo: r.no || '', billProduct: (r.product || '').slice(0, 30), createdAt: ts(r)
     };
     g.entries.push(entry);
     added.push({ i: r.i, entry: entry });
@@ -3182,10 +3215,192 @@ function gmBillCommit() {
   const depN = added.filter(x => x.entry.kind === 'deposit').length;
   const sellN = added.filter(x => x.entry.kind === 'trade' && x.entry.tradeType === 'sell').length;
   const chgN = added.length - depN - sellN;
+  // 统一导入：全部行补进日常账本（不只游戏分类）+ 疑似游戏的跳过行进「待归档」
+  const dailyN = gmFillDaily(doc);
+  const pendN = gmPendAdd(g, gmPendCollect(an, doc));
   saveGame(g);
   localStorage.removeItem(LS_BILL);
   renderGame();
-  toast('账单已记入：预存 ' + depN + ' 笔 · 充值 ' + chgN + ' 笔' + (sellN ? ' · 回血 ' + sellN + ' 笔' : ''));
+  toast('账单已记入：预存 ' + depN + ' 笔 · 充值 ' + chgN + ' 笔' + (sellN ? ' · 回血 ' + sellN + ' 笔' : '') +
+    (dailyN ? ' · 日常账目补 ' + dailyN + ' 笔' : '') +
+    (pendN ? ' · 待归档 ' + pendN + ' 笔（在「游戏」tab 手动归档）' : ''));
+}
+
+/* ---------- 统一导入（v10）：全部统计 + 游戏自动归档 + 待归档队列 ----------
+   两条导入路都通两个账本，同一份账单来回导入不双算（no 单号 / fp 指纹 / x 日期+金额 三键去重）：
+   A. 「导入」tab 日常账单提交 → 日常全量进账 + 游戏路由：认得出的游戏行自动归档进游戏账本，
+      疑似游戏（转账 / 闲鱼 / 代充代送 / 盲盒…账单看不出的）进「待归档」人工定类型/游戏/账号；
+   B. 游戏「导入账单」提交 → 游戏行入游戏账本 + 全部行补进日常账本（不只游戏分类）+ 疑似行进「待归档」。
+   待归档队列 g.pend / g.pendSkip 仅本机 + 进本地备份，不进云同步。 */
+
+/** 疑似游戏判定：被跳过的行里哪些要进「待归档」等人工归档 */
+function gmPendWhy(r) {
+  const t = (r.product || '') + ' ' + (r.cp || '') + ' ' + (r.source || '');
+  if (/q\s*币|点券|皮肤|天幕|星元|无双|战令|荣耀|王者|和平|原神|崩坏|steam|valve|代送|代充|代打|代上|上分|战区|礼包|盲盒|互换|买号|卖号|抽奖|抽盒|抽卡|draw|import/i.test(t)) return '疑似游戏相关';
+  if (/转账|扫二维码|闲鱼|个人|售卖|闲置|先购后付|先用后付/i.test(t)) return '转账/个人渠道，可能代充代送';
+  return '';
+}
+/** 分析结果里的跳过行 → 待归档条目（状态类/金额空的不算疑似，不进队列） */
+function gmPendCollect(an, doc) {
+  const raws = (doc && doc.rows) || [];
+  const out = [];
+  ((an && an.rows) || []).forEach(r => {
+    if (!r.skip || /状态|金额栏空/.test(r.skip)) return;
+    const raw = raws[r.i] || {};
+    const why = gmPendWhy({ product: r.product, cp: raw.cp, source: r.source });
+    if (!why) return;
+    const amt = raw.amount == null ? '' : String(raw.amount);
+    out.push({
+      id: uid('p'),
+      no: raw.no ? String(raw.no) : '',
+      key: raw.no ? String(raw.no) : [r.date, amt, raw.cp || ''].join('|'),
+      dt: r.date + (r.time ? ' ' + r.time : ''),
+      product: r.product || '', cp: raw.cp || '', amount: raw.amount, dir: r.dir || raw.dir || '',
+      why: why, raw: raw
+    });
+  });
+  return out;
+}
+/** 进队列（已在队列 / 已忽略 / 已入账的不再进），返回新增条数 */
+function gmPendAdd(g, items) {
+  const pend = g.pend = g.pend || [];
+  const have = {}, skip = g.pendSkip || {}, billNos = {}, xs = {};
+  pend.forEach(p => { have[p.key] = 1; });
+  g.entries.forEach(e => {
+    if (e.billNo) billNos[String(e.billNo)] = 1;
+    const b = e.billPaid != null ? e.billPaid : e.paid;
+    if (b != null) xs[(e.date || '') + '|' + Math.round(b * 100) / 100] = 1;
+  });
+  let n = 0;
+  (items || []).forEach(p => {
+    if (!p || !p.key || have[p.key] || skip[p.key] || (p.no && billNos[p.no])) return;
+    // 已入账兜底：老数据没存 billNo，用 日期+金额 撞（比如已勾回的闲鱼回血重导）
+    const a = p.amount == null ? NaN : Math.abs(parseFloat(String(p.amount).replace(/[¥￥,\s]/g, '')));
+    const xk = (p.dt || '').slice(0, 10) + '|' + (isNaN(a) ? 'NaN' : Math.round(a * 100) / 100);
+    if (!isNaN(a) && xs[xk]) return;
+    have[p.key] = 1;
+    pend.push(p);
+    n++;
+  });
+  return n;
+}
+/** 人工归档一条待归档：按选的类型/游戏/账号走一遍分析+入账（复用勾回机制 __ck） */
+function gmPendArchive(id, pick) {
+  const g = loadGame();
+  const it = (g.pend || []).find(p => p.id === id);
+  if (!it) return 0;
+  const raw = Object.assign({}, it.raw || {});
+  raw.dt = raw.dt || it.dt;
+  raw.product = raw.product || it.product;
+  raw.cp = raw.cp || it.cp;
+  if (raw.amount == null) raw.amount = it.amount;
+  raw.dir = raw.dir || it.dir || '';
+  raw.no = raw.no || it.no || '';
+  raw.mustGame = true;
+  raw.__ck = true; // 勾回：跳过行人工记入
+  raw.pick = Object.assign({}, pick || {});
+  const an = gmBillAnalyze({ app: 'expense-game-bill', version: 1, game: '', rows: [raw] });
+  if (an.error) { toast(an.error); return 0; }
+  const row = an.rows[0];
+  const added = row && !row.skip ? gmBillStage(g, [row], {}) : [];
+  g.pend = (g.pend || []).filter(p => p.id !== id);
+  const skip = g.pendSkip = g.pendSkip || {};
+  skip[it.key] = new Date().toISOString(); // 归档过就别再进队列（重导同账单不再出现）
+  gmResnapWallet(g, 'qb'); gmResnapWallet(g, 'apple');
+  saveGame(g);
+  return added.length;
+}
+/** 忽略一条待归档（墓碑，重导不再进） */
+function gmPendIgnore(id) {
+  const g = loadGame();
+  const it = (g.pend || []).find(p => p.id === id);
+  if (!it) return;
+  g.pend = (g.pend || []).filter(p => p.id !== id);
+  const skip = g.pendSkip = g.pendSkip || {};
+  skip[it.key] = new Date().toISOString();
+  saveGame(g);
+}
+
+/** 游戏账单原始行 → 日常账目 tx（全量进统计，不只游戏分类） */
+function gmRowsToTx(rows, srcTag) {
+  const out = [];
+  (rows || []).forEach(r => {
+    if (!r) return;
+    const status = String(r.status || '');
+    const dir = String(r.dir || '');
+    if (/退款|关闭|失败/.test(status) || /不计/.test(dir)) return;
+    const m = String(r.dt || '').trim().replace(/\//g, '-').match(/(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
+    if (!m) return;
+    const amt = r.amount == null || r.amount === '' || String(r.amount) === '—' ? NaN
+      : Math.round(Math.abs(parseFloat(String(r.amount).replace(/[¥￥,\s]/g, ''))) * 100) / 100;
+    if (isNaN(amt) || amt === 0) return;
+    out.push({
+      id: uid('w'),
+      date: m[1] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[3]).padStart(2, '0'),
+      time: m[4] ? String(m[4]).padStart(2, '0') + ':' + m[5] : '',
+      payee: String(r.cp || r.product || '未知收款方').slice(0, 40),
+      item: String(r.product || ''),
+      amount: amt,
+      direction: /收入|退款入/.test(dir) ? 'in' : 'out',
+      source: srcTag || 'other', srcTxId: String(r.no || ''),
+      method: String(r.source || ''), status: status, note: ''
+    });
+  });
+  return out;
+}
+/** 账单来源（微信/支付宝）：文件名 + 行内容兜底 */
+function gmBillSrcTag(doc) {
+  const s = ((doc && doc.fileName) || '') + ' ' + ((doc && doc.rows) || []).map(r => (r.source || '') + ' ' + (r.product || '')).join(' ');
+  if (/支付宝|花呗|余额宝/.test(s)) return 'alipay';
+  if (/微信|零钱/.test(s)) return 'wechat';
+  return 'other';
+}
+/** 游戏账单全量补进日常账本（去重键挡过就跳过），返回新增笔数 */
+function gmFillDaily(doc) {
+  const txs = gmRowsToTx((doc && doc.rows) || [], gmBillSrcTag(doc));
+  if (!txs.length) return 0;
+  const rules = loadRules();
+  const mem = loadMem();
+  const list = loadTx();
+  const have = new Set(list.map(txDedupeKey));
+  const now = Date.now();
+  let n = 0;
+  txs.forEach(t => {
+    const key = txDedupeKey(t);
+    if (have.has(key)) return;
+    have.add(key);
+    const cls = classifyTx(t, rules.keywords, mem);
+    list.push(Object.assign(t, {
+      category: cls.category, catSource: cls.catSource, catConfidence: cls.catConfidence,
+      importBatch: 'gmfill', createdAt: now, updatedAt: now
+    }));
+    n++;
+  });
+  if (n) saveTx(list);
+  return n;
+}
+/** 日常账单 → 游戏路由（「导入」tab 提交后跑）：认得出的游戏行自动归档，疑似行进待归档 */
+function gmRouteFromBatch(txs) {
+  if (!txs || !txs.length) return { staged: 0, pend: 0 };
+  const rows = txs.map(t => ({
+    dt: t.date + (t.time ? ' ' + t.time : ''),
+    product: ((t.typ ? t.typ + ' ' : '') + (t.item || t.payee || '')).trim(),
+    cp: String(t.payee || ''),
+    source: String(t.method || ''),
+    amount: t.amount,
+    dir: t.direction === 'in' ? '收入' : '支出',
+    status: String(t.status || ''),
+    no: String(t.srcTxId || ''),
+    mustGame: true
+  }));
+  const doc = { app: 'expense-game-bill', version: 1, game: '', rows: rows };
+  const an = gmBillAnalyze(doc);
+  if (an.error) return { staged: 0, pend: 0 };
+  const g = loadGame();
+  const added = gmBillStage(g, an.rows.filter(r => !r.skip && !r.dup), {});
+  const pendN = gmPendAdd(g, gmPendCollect(an, doc));
+  if (added.length || pendN) saveGame(g);
+  return { staged: added.length, pend: pendN };
 }
 
 /* ---------- 消费曲线（实际 / 净 / 累计，按月） ----------
@@ -3429,6 +3644,67 @@ function renderGame() {
         saveGame(gg); renderGame(); toast('面值已改：' + gmRateText(e2.paid / e2.face));
       }
     });
+
+    // 待归档（疑似游戏但网页不敢自动认的行：转账/闲鱼/代充代送/盲盒…，人工归档或忽略）
+    const pend = g.pend || [];
+    const pendBox = $('#gmPendBox');
+    if (!pend.length) pendBox.hidden = true;
+    else {
+      pendBox.hidden = false;
+      const gms = g.games || [];
+      pendBox.innerHTML = '<h2>待归档 ' + pend.length + ' 笔<button class="gm-info" type="button">i</button><div class="gm-info-body">账单里疑似游戏、但网页不敢自动认的行都在这（转账 / 闲鱼 / 代充代送 / 盲盒…）。人工定「类型 / 游戏 / 账号」点「归档」就进游戏账本；不是游戏的点「忽略」，下次导入同一份账单不再出现。</div></h2>' +
+        '<input type="search" id="gmPendFilter" placeholder="搜关键词过滤（如 闲鱼 / 代打）" style="width:100%;box-sizing:border-box;padding:6px;margin:6px 0;font-size:12px"/>' +
+        '<div id="gmPendList"></div>';
+      const opt = (v, t, sel) => '<option value="' + v + '"' + (sel ? ' selected' : '') + '>' + t + '</option>';
+      const drawPend = (q) => {
+        const list = pend.filter(p => !q || ((p.product || '') + ' ' + (p.cp || '') + ' ' + (p.why || '')).toLowerCase().indexOf(String(q).toLowerCase()) >= 0);
+        $('#gmPendList').innerHTML = list.map(p =>
+          '<div class="gm-row" data-pend="' + p.id + '"><div class="gm-main"><div>' + esc(p.product || '（空行）') + (p.cp ? ' · ' + esc(p.cp) : '') + ' · <span style="opacity:.7">' + esc(p.why) + '</span></div>' +
+          '<div class="gm-sub">' + esc(p.dt || '') + ' · 原价/面值 <input type="number" class="gm-pend-face" data-id="' + p.id + '" step="0.01" placeholder="可留空" style="width:64px;padding:3px;font-size:12px"/></div>' +
+          '<div class="gm-sub">' +
+          '<select class="gm-pend-kind" data-id="' + p.id + '">' +
+          opt('charge:cash', '充值·现金') + opt('charge:qb', '充值·用 Q币') + opt('charge:apple', '充值·IAP') +
+          opt('deposit:qb', '预存·买 Q币') + opt('deposit:apple', '预存·App Store') + opt('sell', '回血') + '</select>' +
+          '<select class="gm-pend-game" data-id="' + p.id + '">' + gms.map(x => opt(x.id, esc(x.name))).join('') + '</select>' +
+          '<select class="gm-pend-acct" data-id="' + p.id + '"></select>' +
+          '<button class="chip gm-pend-ok" data-id="' + p.id + '">✓ 归档</button>' +
+          '<button class="chip gm-pend-no" data-id="' + p.id + '">忽略</button></div></div>' +
+          '<div class="gm-amt">' + (p.amount != null ? esc(String(p.amount)) : '—') + '</div></div>').join('') || '<div class="empty">没有匹配的</div>';
+        $all('#gmPendList .gm-pend-game').forEach(sel => {
+          const acct = sel.closest('[data-pend]').querySelector('.gm-pend-acct');
+          const fill = () => {
+            const gm2 = gms.find(x => x.id === sel.value) || gms[0];
+            acct.innerHTML = ((gm2 && gm2.accounts) || []).map(a => opt(a.id, esc(a.name))).join('');
+          };
+          fill();
+          sel.onchange = fill;
+        });
+        $all('#gmPendList .gm-pend-ok').forEach(b => b.onclick = () => {
+          const row = b.closest('[data-pend]');
+          const kv = row.querySelector('.gm-pend-kind').value;
+          const pick = { gameId: row.querySelector('.gm-pend-game').value, acctId: row.querySelector('.gm-pend-acct').value };
+          const fv = parseFloat(row.querySelector('.gm-pend-face').value);
+          if (fv > 0) pick.face = fv;
+          if (kv === 'sell') pick.kind = 'sell';
+          else {
+            const parts = kv.split(':');
+            pick.kind = parts[0];
+            if (parts[1] && parts[1] !== 'cash') pick.wallet = parts[1];
+            else pick.wallet = 'cash';
+          }
+          const n = gmPendArchive(b.dataset.id, pick);
+          renderGame();
+          toast(n ? '已归档进游戏账本' : '归档完成（这行已入过账，只清了队列）');
+        });
+        $all('#gmPendList .gm-pend-no').forEach(b => b.onclick = () => {
+          gmPendIgnore(b.dataset.id);
+          renderGame();
+          toast('已忽略（下次导入不再出现）');
+        });
+      };
+      drawPend('');
+      $('#gmPendFilter').oninput = (e) => drawPend(e.target.value);
+    }
 
     // 游戏卡片（汇总跨全部账号）
     $('#gmGameCards').innerHTML = g.games.map(x => {

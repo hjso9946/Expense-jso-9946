@@ -232,6 +232,7 @@ const FIELD_ALIASES = {
     time: ['交易时间'],
     payee: ['交易对方', '收款方'],
     item: ['商品'],
+    typ: ['交易类型'],
     dir: ['收/支'],
     amount: ['金额(元)', '金额（元）', '金额'],
     method: ['支付方式'],
@@ -243,6 +244,7 @@ const FIELD_ALIASES = {
     time: ['付款时间', '交易创建时间', '交易时间'],
     payee: ['交易对方', '收款方'],
     item: ['商品名称', '商品'],
+    typ: ['交易分类', '类型'],
     dir: ['收/支'],
     amount: ['金额（元）', '金额(元)', '金额'],
     method: ['支付方式', '资金渠道'],
@@ -342,6 +344,7 @@ function normalizeRow(cells, map, source) {
     time: t.time,
     payee: payee,
     item: get('item'),
+    typ: get('typ') || '', // 交易类型/交易分类（游戏路由认「转账/扫二维码」等语境用，不影响分类）
     amount: amount,
     direction: dir,
     source: source,

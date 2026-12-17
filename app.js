@@ -3321,14 +3321,15 @@ function gmPendIgnore(id) {
   saveGame(g);
 }
 
-/** 游戏账单原始行 → 日常账目 tx（全量进统计，不只游戏分类） */
+/** 游戏账单原始行 → 日常账目 tx（全量进统计，不只游戏分类）。
+    收/支 口径跟日常导入一致：支出/收入进账，「其他/不计收支」（零钱通转出、提现这类钱包内部搬运）不算消费不进。 */
 function gmRowsToTx(rows, srcTag) {
   const out = [];
   (rows || []).forEach(r => {
     if (!r) return;
     const status = String(r.status || '');
     const dir = String(r.dir || '');
-    if (/退款|关闭|失败/.test(status) || /不计/.test(dir)) return;
+    if (/交易关闭|交易失败|等待付款|已全额退款|关闭/.test(status) || /不计|其他/.test(dir)) return; // 口径同日常导入 SKIP_STATUS + 收/支列
     const m = String(r.dt || '').trim().replace(/\//g, '-').match(/(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
     if (!m) return;
     const amt = r.amount == null || r.amount === '' || String(r.amount) === '—' ? NaN

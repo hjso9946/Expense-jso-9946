@@ -1,5 +1,5 @@
 /* 记账本 PWA Service Worker（只缓存本机资源；跨域请求一律放行不缓存） */
-const CACHE = 'expense-v28';
+const CACHE = 'expense-v29';
 const ASSETS = [
   './',
   'index.html',

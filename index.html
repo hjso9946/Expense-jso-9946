@@ -201,10 +201,14 @@
           <button class="btn ghost" id="gmDepScan">从账单识别预存</button>
         </div>
         <div class="grid g2" style="margin-top:8px">
-          <button class="btn ghost" id="gmBillBtn">导入充值账单（JSON）</button>
+          <button class="btn ghost" id="gmBillBtn">导入充值账单（文件）</button>
         </div>
-        <input type="file" id="gmBillInput" accept=".json" hidden/>
-        <div class="chart-note">充值账单截图发给 Claude 转成导入文件 → 这里选文件 → 预览勾选确认。Q币支付→扣 Q币 预存、微信/QQ钱包→现金直充、IAP→扣 App Store 预存（金额自动按批次算），面值从商品名认。</div>
+        <input type="file" id="gmBillInput" accept=".json,.txt,.csv,.tsv" hidden/>
+        <details style="margin-top:8px"><summary class="chart-note" style="cursor:pointer">或直接粘贴账单文字（网页自己认行）</summary>
+          <textarea id="gmBillPaste" rows="4" placeholder="每行：日期 商品 来源 金额，例如：&#10;2026-12-17 14:14 Q币*30 微信支付 28&#10;2026-12-17 15:00 点券*1980 Q币支付 198&#10;2026-12-17 15:01 点券*1980 苹果应用内支付（IAP） —" style="width:100%;margin-top:6px;font-size:12px"></textarea>
+          <button class="btn ghost" id="gmBillPasteBtn" style="margin-top:6px">识别这些行</button>
+        </details>
+        <div class="chart-note">账单自动划分（网页自己算，不依赖 Claude）：<b>商品名定类型</b>——Q币×N = 预存（买 Q币，折扣在这层）；点券类 = 充值（充进游戏）。<b>来源定资金</b>——Q币支付 → 扣 Q币 余额；IAP → App Store 预存先扣、不够走现金 1:1；微信 / QQ钱包 → 现金直充。面值从商品名认（点券×1980 = 198 元、Q币×30 = 30 预存）。文件支持 JSON / TXT / CSV，或把账单行直接粘上面。</div>
         <div class="card" id="gmBillPreview" hidden style="margin-top:8px"></div>
         <div class="card" id="gmDepForm" hidden style="margin-top:8px">
           <h2>记一笔预存</h2>
@@ -233,6 +237,7 @@
         <div class="legend"><span><i style="background:#5b9dff"></i>累计实际</span><span><i style="background:#3dd68c"></i>累计净</span></div>
         <canvas id="gmCurveGLine"></canvas>
         <div class="chart-note" id="gmCurveGNote"></div>
+        <div class="chart-note" id="gmYearSum"></div>
       </div>
       <div class="grid g2" style="margin-top:10px">
         <input type="text" id="gmNewGameName" placeholder="新游戏名，如：万象棋"/>
@@ -457,8 +462,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261217c"></script>
-<script src="parse.js?v=20261217c"></script>
-<script src="app.js?v=20261217c"></script>
+<script src="rules-seed.js?v=20261217d"></script>
+<script src="parse.js?v=20261217d"></script>
+<script src="app.js?v=20261217d"></script>
 </body>
 </html>

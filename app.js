@@ -3379,7 +3379,8 @@ function gmFillDaily(doc) {
   if (n) saveTx(list);
   return n;
 }
-/** 日常账单 → 游戏路由（「导入」tab 提交后跑）：认得出的游戏行自动归档，疑似行进待归档 */
+/** 日常账单 → 游戏路由（「导入」tab 提交后跑）：认得出面值的游戏行自动归档，
+    疑似行 + 面值待核对的充值行进「待归档」（人工定类型/游戏/账号/原价） */
 function gmRouteFromBatch(txs) {
   if (!txs || !txs.length) return { staged: 0, pend: 0 };
   const rows = txs.map(t => ({
@@ -3393,12 +3394,24 @@ function gmRouteFromBatch(txs) {
     no: String(t.srcTxId || ''),
     mustGame: true
   }));
-  const doc = { app: 'expense-game-bill', version: 1, game: '', rows: rows };
+  const g = loadGame();
+  // 归属：默认记到当前选择的游戏（商品名带「XX充值」前缀会自动换），人工想改就走待归档
+  const doc = { app: 'expense-game-bill', version: 1, game: (gmCurGame(g) || {}).name || '', rows: rows };
   const an = gmBillAnalyze(doc);
   if (an.error) return { staged: 0, pend: 0 };
-  const g = loadGame();
-  const added = gmBillStage(g, an.rows.filter(r => !r.skip && !r.dup), {});
-  const pendN = gmPendAdd(g, gmPendCollect(an, doc));
+  // 自动归档：认得出面值的（折扣算得清）；面值待核对的充值 → 待归档填原价，折扣才准
+  const facePend = an.rows.filter(r => !r.skip && !r.dup && r.kind === 'charge' && r.check);
+  const added = gmBillStage(g, an.rows.filter(r => !r.skip && !r.dup && facePend.indexOf(r) < 0), {});
+  const pendN = gmPendAdd(g, gmPendCollect(an, doc).concat(facePend.map(r => {
+    const raw = rows[r.i] || {};
+    return {
+      id: uid('p'), no: raw.no ? String(raw.no) : '',
+      key: raw.no ? String(raw.no) : [r.date, String(raw.amount == null ? '' : raw.amount), raw.cp || ''].join('|'),
+      dt: r.date + (r.time ? ' ' + r.time : ''),
+      product: r.product || '', cp: raw.cp || '', amount: raw.amount, dir: r.dir || raw.dir || '',
+      why: '面值待核对（填原价/面值，折扣才算得准）', raw: raw
+    };
+  })));
   if (added.length || pendN) saveGame(g);
   return { staged: added.length, pend: pendN };
 }

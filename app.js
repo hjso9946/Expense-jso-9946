@@ -3218,6 +3218,7 @@ function gmBillCommit() {
   // 统一导入：全部行补进日常账本（不只游戏分类）+ 疑似游戏的跳过行进「待归档」
   const dailyN = gmFillDaily(doc);
   const pendN = gmPendAdd(g, gmPendCollect(an, doc));
+  gmPendSweep(g); // 这次提交入账的行从待归档里清掉
   saveGame(g);
   localStorage.removeItem(LS_BILL);
   renderGame();
@@ -3240,6 +3241,12 @@ function gmPendWhy(r) {
   if (/转账|扫二维码|闲鱼|个人|售卖|闲置|先购后付|先用后付/i.test(t)) return '转账/个人渠道，可能代充代送';
   return '';
 }
+/** 待归档条目去重键：有单号用单号；没有用 日期|规范化金额|对方（两条路金额格式不同也要对得上） */
+function gmPendKey(no, dt, amount, cp) {
+  const a = amount == null || amount === '' || String(amount) === '—' ? ''
+    : String(Math.round(Math.abs(parseFloat(String(amount).replace(/[¥￥,\s]/g, ''))) * 100) / 100 || 0);
+  return no ? String(no) : 'd' + String(dt || '').slice(0, 10) + '|' + a + '|' + (cp || '');
+}
 /** 分析结果里的跳过行 → 待归档条目（状态类/金额空的不算疑似，不进队列） */
 function gmPendCollect(an, doc) {
   const raws = (doc && doc.rows) || [];
@@ -3249,11 +3256,10 @@ function gmPendCollect(an, doc) {
     const raw = raws[r.i] || {};
     const why = gmPendWhy({ product: r.product, cp: raw.cp, source: r.source });
     if (!why) return;
-    const amt = raw.amount == null ? '' : String(raw.amount);
     out.push({
       id: uid('p'),
       no: raw.no ? String(raw.no) : '',
-      key: raw.no ? String(raw.no) : [r.date, amt, raw.cp || ''].join('|'),
+      key: gmPendKey(raw.no, r.date, raw.amount, raw.cp),
       dt: r.date + (r.time ? ' ' + r.time : ''),
       product: r.product || '', cp: raw.cp || '', amount: raw.amount, dir: r.dir || raw.dir || '',
       why: why, raw: raw
@@ -3319,6 +3325,15 @@ function gmPendIgnore(id) {
   const skip = g.pendSkip = g.pendSkip || {};
   skip[it.key] = new Date().toISOString();
   saveGame(g);
+}
+/** 清队列里已入账的条目（游戏导入预览提交、自动归档过的就不用再手动归档），返回清掉条数 */
+function gmPendSweep(g) {
+  if (!g.pend || !g.pend.length) return 0;
+  const nos = {};
+  g.entries.forEach(e => { if (e.billNo) nos[String(e.billNo)] = 1; });
+  const before = g.pend.length;
+  g.pend = g.pend.filter(p => !(p.no && nos[p.no]));
+  return before - g.pend.length;
 }
 
 /** 游戏账单原始行 → 日常账目 tx（全量进统计，不只游戏分类）。
@@ -3407,12 +3422,13 @@ function gmRouteFromBatch(txs) {
     const raw = rows[r.i] || {};
     return {
       id: uid('p'), no: raw.no ? String(raw.no) : '',
-      key: raw.no ? String(raw.no) : [r.date, String(raw.amount == null ? '' : raw.amount), raw.cp || ''].join('|'),
+      key: gmPendKey(raw.no, r.date, raw.amount, raw.cp),
       dt: r.date + (r.time ? ' ' + r.time : ''),
       product: r.product || '', cp: raw.cp || '', amount: raw.amount, dir: r.dir || raw.dir || '',
       why: '面值待核对（填原价/面值，折扣才算得准）', raw: raw
     };
   })));
+  gmPendSweep(g); // 游戏导入/自动归档过的行就不用再待归档
   if (added.length || pendN) saveGame(g);
   return { staged: added.length, pend: pendN };
 }

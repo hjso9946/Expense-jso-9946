@@ -184,31 +184,29 @@
     <!-- 视图一：选择游戏 -->
     <div id="gmViewGames">
       <h2>选择游戏</h2>
+      <div id="gmGameCards"></div>
+      <div class="grid g2" style="margin-top:10px">
+        <input type="text" id="gmNewGameName" placeholder="新游戏名，如：万象棋"/>
+        <button class="btn ghost" id="gmGameAdd">＋ 添加游戏</button>
+      </div>
 
-      <!-- 钱包（预存，跨游戏共享）：买 Q币 / App Store 充值是预存，折扣和充值分开算 -->
-      <div class="card" id="gmWalletCard" style="margin-bottom:10px">
-        <h2>钱包（预存）</h2>
-        <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:14px">
-          <b id="gmWbQb">Q币 余额 0</b><b id="gmWbApple">App Store 余额 0</b>
+      <!-- 预存（跨游戏共享）：买 Q币 / App Store 充值是预存，折扣和充值分开算 -->
+      <div class="card" id="gmWalletCard" style="margin-top:10px">
+        <h2>预存<button class="gm-info" type="button">i</button><div class="gm-info-body">买 Q币 / App Store 充值是「预存」（折扣在这层），还没充进游戏；预存的钱当然算游戏花销。带「送」的（充 1000 送 100）面值填到手 1100。</div></h2>
+        <div class="grid g2" style="margin-top:6px">
+          <button class="btn ghost" id="gmDepToggle">＋ 记预存</button>
+          <button class="btn ghost" id="gmBillBtn">导入账单</button>
         </div>
-        <details style="margin-top:6px"><summary class="chart-note" style="cursor:pointer">批次明细（先买先花）</summary>
-          <div id="gmWbLayersQb" class="gm-sub" style="margin-top:6px"></div>
-          <div id="gmWbLayersApple" class="gm-sub"></div>
-        </details>
-        <div class="gm-sub" id="gmWbInvest" style="margin-top:6px"></div>
         <div class="grid g2" style="margin-top:8px">
-          <button class="btn ghost" id="gmDepToggle">＋ 预存</button>
           <button class="btn ghost" id="gmDepScan">从账单识别预存</button>
+          <button class="btn ghost" id="gmPasteToggle">粘贴账单文字</button>
         </div>
-        <div class="grid g2" style="margin-top:8px">
-          <button class="btn ghost" id="gmBillBtn">导入充值账单（文件）</button>
-        </div>
-        <input type="file" id="gmBillInput" accept=".json,.txt,.csv,.tsv" hidden/>
-        <details style="margin-top:8px"><summary class="chart-note" style="cursor:pointer">或直接粘贴账单文字（网页自己认行）</summary>
-          <textarea id="gmBillPaste" rows="4" placeholder="每行：日期 商品 来源 金额，例如：&#10;2026-12-17 14:14 Q币*30 微信支付 28&#10;2026-12-17 15:00 点券*1980 Q币支付 198&#10;2026-12-17 15:01 点券*1980 苹果应用内支付（IAP） —" style="width:100%;margin-top:6px;font-size:12px"></textarea>
+        <input type="file" id="gmBillInput" accept=".json,.txt,.csv,.tsv,.xlsx" hidden/>
+        <div id="gmPasteBox" hidden style="margin-top:8px">
+          <textarea id="gmBillPaste" rows="4" placeholder="账单行直接粘这里（微信 / 支付宝导出文本也行），例如：&#10;2026-12-17 14:14 Q币*30 微信支付 28&#10;2026-12-17 15:00 点券*1980 Q币支付 198&#10;2026-12-17 15:01 点券*1980 苹果应用内支付（IAP） —" style="width:100%;font-size:12px"></textarea>
           <button class="btn ghost" id="gmBillPasteBtn" style="margin-top:6px">识别这些行</button>
-        </details>
-        <div class="chart-note">账单自动划分（网页自己算，不依赖 Claude）：<b>商品名定类型</b>——Q币×N = 预存（买 Q币，折扣在这层）；点券类 = 充值（充进游戏）。<b>来源定资金</b>——Q币支付 → 扣 Q币 余额；IAP → App Store 预存先扣、不够走现金 1:1；微信 / QQ钱包 → 现金直充。面值从商品名认（点券×1980 = 198 元、Q币×30 = 30 预存）。文件支持 JSON / TXT / CSV，或把账单行直接粘上面。</div>
+        </div>
+        <div class="chart-note">账单自动划分（网页自己算，不依赖 Claude）：微信 xlsx / 支付宝 csv / JSON / 文本都认<button class="gm-info" type="button">i</button><div class="gm-info-body"><b>商品名定类型</b>——Q币×N = 预存（买 Q币，折扣在这层）；点券类 = 充值（充进游戏）；收入+游戏语境 = 回血。<b>来源定资金</b>——Q币支付 → 扣 Q币 余额；IAP → App Store 预存先扣、不够走现金 1:1；微信 / QQ钱包 → 现金直充。面值从商品名认（点券×1980 = 198 元、Q币×30 = 30 预存）；真实导出里非游戏行自动跳过。</div></div>
         <div class="card" id="gmBillPreview" hidden style="margin-top:8px"></div>
         <div class="card" id="gmDepForm" hidden style="margin-top:8px">
           <h2>记一笔预存</h2>
@@ -224,12 +222,23 @@
           </div>
           <div class="field"><label>备注（可选）</label><input type="text" id="gmDepNote" placeholder="如：小蛇代充"/></div>
           <button class="btn" id="gmDepAdd">记下预存</button>
-          <div class="chart-note">折扣自动算（实付 ÷ 面值）：买 Q币 面值 100 实付 86 = 86 折。带「送」的（充 1000 送 100）面值填到手 1100。预存的钱当然算游戏花销——只是还没充进游戏。</div>
         </div>
         <div id="gmDepList" style="margin-top:8px"></div>
       </div>
 
-      <div id="gmGameCards"></div>
+      <!-- 预存余额 / 累计充值（一目了然） -->
+      <div class="card" style="margin-top:10px">
+        <h2>预存余额 · 累计充值<button class="gm-info" type="button">i</button><div class="gm-info-body">预存余额 = 已买还没花的 Q币 / App Store 预存（按批次先买先花）；累计充值 = 已充进游戏的钱包成本 + 现金直充。总投入含未花预存。</div></h2>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:14px">
+          <b id="gmWbQb">Q币 余额 0</b><b id="gmWbApple">App Store 余额 0</b>
+        </div>
+        <div class="gm-sub" id="gmWbInvest" style="margin-top:6px"></div>
+        <details style="margin-top:6px"><summary class="chart-note" style="cursor:pointer">批次明细（先买先花）</summary>
+          <div id="gmWbLayersQb" class="gm-sub" style="margin-top:6px"></div>
+          <div id="gmWbLayersApple" class="gm-sub"></div>
+        </details>
+      </div>
+
       <div class="card" style="margin-top:10px">
         <h2>消费曲线（全部游戏）</h2>
         <div class="legend"><span><i style="background:#5b9dff"></i>实际（预存+现金充值+买号）</span><span><i style="background:#3dd68c"></i>净（扣回血/卖号）</span></div>
@@ -239,11 +248,6 @@
         <div class="chart-note" id="gmCurveGNote"></div>
         <div class="chart-note" id="gmYearSum"></div>
       </div>
-      <div class="grid g2" style="margin-top:10px">
-        <input type="text" id="gmNewGameName" placeholder="新游戏名，如：万象棋"/>
-        <button class="btn ghost" id="gmGameAdd">＋ 添加游戏</button>
-      </div>
-      <div class="chart-note">点卡片进入游戏详情。新游戏自动复制当前游戏的渠道和返利做模板，改改数值就能用。</div>
     </div>
 
     <!-- 视图二：游戏详情 -->
@@ -272,7 +276,7 @@
 
       <!-- 加一笔充值（默认收起） -->
       <div class="card" id="gmChargeForm" hidden>
-        <h2>记一笔充值</h2>
+        <h2>记一笔充值<button class="gm-info" type="button">i</button><div class="gm-info-body">面值按元标价算：点券数 ÷10 = 元标价（1500 点券填 150）。现金类：总金额 = 实付；用余额类：现金 0，按批次先买先花扣钱包，现金成本自动算并存快照。</div></h2>
         <label>资金来源</label>
         <div class="seg" id="gmFundSeg" style="margin:6px 0 10px">
           <button data-v="cash" class="on">现金（直充/代送）</button>
@@ -290,19 +294,17 @@
         <label>这次用到的返利选项（可多选）</label>
         <div id="gmBonusBox" style="margin:6px 0 10px"></div>
         <div class="chart-note" id="gmPreview">实付 — · 到手 —</div>
-        <div class="chart-note">面值按元标价算：点券数 ÷10 = 元标价（1500 点券填 150）。现金类：总金额 = 实付；用余额类：现金 0，按批次先买先花扣钱包，现金成本自动算并存快照。</div>
         <button class="btn" id="gmAdd" style="margin-top:10px">记下这笔充值</button>
       </div>
 
       <!-- 用掉点券（默认收起） -->
       <div class="card" id="gmUseForm" hidden>
-        <h2>用掉点券</h2>
+        <h2>用掉点券<button class="gm-info" type="button">i</button><div class="gm-info-body">只减剩余点券，不算新折扣、不进净投入。点券数 ÷10 = 元标价。</div></h2>
         <div class="grid g2">
           <div class="field"><label>面值（元标价）</label><input type="number" id="gmUseAmt" step="1" placeholder="如 150"/></div>
           <div class="field"><label>备注（可选）</label><input type="text" id="gmUseNote" placeholder="如：换了皮肤"/></div>
         </div>
         <button class="btn ghost" id="gmUseAdd" style="margin-top:8px">记一笔用掉</button>
-        <div class="chart-note">只减剩余点券，不算新折扣、不进净投入。点券数 ÷10 = 元标价。</div>
       </div>
 
       <div class="card">
@@ -328,7 +330,7 @@
         </div>
         <div class="field"><label>备注（可选）</label><input type="text" id="gmGainNote" placeholder="如：卖星彩"/></div>
         <button class="btn ghost" id="gmGainAdd">记一笔回血</button>
-        <div class="chart-note">卖成现金 = 冲减净投入；卖成绑定点券 = 计入到手标价。两笔账都会拉低你的总折扣。</div>
+        <div class="chart-note">卖成现金 = 冲减净投入；卖成绑定点券 = 计入到手标价<button class="gm-info" type="button">i</button><div class="gm-info-body">两笔账都会拉低你的总折扣：现金回血减净投入，绑定点券加到手标价。</div></div>
       </details>
 
       <details class="card"><summary style="cursor:pointer;font-weight:600">▸ 账号买卖</summary>
@@ -340,7 +342,7 @@
         </div>
         <div class="field"><label>备注（可选）</label><input type="text" id="gmTradeNote" placeholder="如：收的万象棋号"/></div>
         <button class="btn ghost" id="gmTradeAdd">记一账号交易</button>
-        <div class="chart-note">口径：净投入 = 充值实付 + 买号 − 回血现金 − 卖号（买号 2000 + 充 500 − 卖 2300 = 净亏 200）。</div>
+        <div class="chart-note">净投入 = 充值实付 + 买号 − 回血现金 − 卖号<button class="gm-info" type="button">i</button><div class="gm-info-body">口径：买号 2000 + 充 500 − 卖 2300 = 净亏 200。</div></div>
       </details>
 
       <details class="card"><summary style="cursor:pointer;font-weight:600">▸ 账号管理</summary>
@@ -462,8 +464,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261217d"></script>
-<script src="parse.js?v=20261217d"></script>
-<script src="app.js?v=20261217d"></script>
+<script src="rules-seed.js?v=20261217f"></script>
+<script src="parse.js?v=20261217f"></script>
+<script src="app.js?v=20261217f"></script>
 </body>
 </html>

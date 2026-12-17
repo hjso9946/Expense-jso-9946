@@ -120,9 +120,16 @@ function allCategories() { return CATEGORIES.concat(loadCats()); }
 const CAT_PALETTE = ['#ffd166', '#06d6a0', '#118ab2', '#ef476f', '#f4a261', '#2ec4b6', '#9b5de5', '#f15bb5'];
 function catColor(c) {
   if (CAT_COLORS[c]) return CAT_COLORS[c];
+  if (c === PEND_CAT) return '#64748b';
   let h = 0;
   for (let i = 0; i < c.length; i++) h = (h * 31 + c.charCodeAt(i)) >>> 0;
   return CAT_PALETTE[h % CAT_PALETTE.length];
+}
+
+/* 显示用分类：还没确认分类的行显示「待分类」，不与真·「其他」混淆 */
+const PEND_CAT = '待分类';
+function dispCat(t) {
+  return t.catSource === 'unclassified' ? PEND_CAT : (t.category || '其他');
 }
 
 function trainOn() { return loadMeta().train !== false; }
@@ -203,6 +210,7 @@ function renderListCatChips() {
     chipHost.appendChild(b);
   };
   mk('全部', '');
+  mk(PEND_CAT, PEND_CAT);
   allCategories().forEach(c => mk(c, c));
 }
 
@@ -227,7 +235,7 @@ function filteredTx() {
   const q = ($('#listSearch').value || '').trim().toLowerCase();
   return loadTx().filter(t => {
     if (t.date.slice(0, 7) !== ym) return false;
-    if (listFilterCat && t.category !== listFilterCat) return false;
+    if (listFilterCat && dispCat(t) !== listFilterCat) return false;
     if (q && (t.payee + ' ' + (t.note || '') + ' ' + (t.item || '')).toLowerCase().indexOf(q) < 0) return false;
     return true;
   }).sort(txSortDesc);
@@ -261,7 +269,7 @@ function renderList() {
       html += '<div class="tx-row" data-id="' + t.id + '">' +
         '<div class="tx-main">' +
         '<div class="tx-payee">' + esc(t.payee) + (t.item && t.item !== t.payee ? '<span class="tx-item">' + esc(t.item) + '</span>' : '') + '</div>' +
-        '<div class="tx-meta">' + (t.time || '') + catChip(t.category || '其他') + srcBadge(t.source) + '</div>' +
+        '<div class="tx-meta">' + (t.time || '') + catChip(dispCat(t)) + srcBadge(t.source) + '</div>' +
         '</div>' +
         '<div class="tx-amt ' + (t.direction === 'in' ? 'in' : '') + '">' + (t.direction === 'in' ? '+' : '-') + fmtMoney(t.amount) + '</div>' +
         '<button class="del" data-act="edit" title="编辑">✎</button>' +
@@ -285,7 +293,7 @@ function renderList() {
 function renderListSummary() {
   const ym = $('#listMonth').value || thisMonth();
   const cat = listFilterCat;
-  const inScope = t => t.date.slice(0, 7) === ym && (!cat || t.category === cat);
+  const inScope = t => t.date.slice(0, 7) === ym && (!cat || dispCat(t) === cat);
   const rows = loadTx().filter(inScope);
   const out = rows.filter(t => t.direction === 'out');
   const inc = rows.filter(t => t.direction === 'in');
@@ -313,7 +321,7 @@ function renderListSummary() {
   for (let k = 5; k >= 0; k--) {
     const m = monthShift(windowEnd, -k);
     const mo = loadTx().filter(t => t.date.slice(0, 7) === m && t.direction === 'out' &&
-      (!cat || t.category === cat)).reduce((s, t) => s + t.amount, 0);
+      (!cat || dispCat(t) === cat)).reduce((s, t) => s + t.amount, 0);
     series.push({ label: m.slice(2), v: mo, m: m });
   }
   let selIdx = series.findIndex(s => s.m === ym);
@@ -334,7 +342,7 @@ function renderListSummary() {
   // 环比（同口径上月）
   const prevYm = monthShift(ym, -1);
   const prevTotal = loadTx().filter(t => t.date.slice(0, 7) === prevYm && t.direction === 'out' &&
-    (!cat || t.category === cat)).reduce((s, t) => s + t.amount, 0);
+    (!cat || dispCat(t) === cat)).reduce((s, t) => s + t.amount, 0);
   const momEl = $('#sumMom');
   if (prevTotal > 0) {
     const delta = Math.round((total - prevTotal) / prevTotal * 100);
@@ -553,6 +561,9 @@ function preparePreview(rows) {
     }));
   });
   $('#pvDupNote').textContent = dup ? ('已自动跳过 ' + dup + ' 笔重复记录') : '';
+  // 需要人工确认的行排前面（无建议 → 有建议 → 已自动分类），一眼看到该处理哪些
+  const rank = t => t.catSource === 'unclassified' ? 0 : t.catSource === 'heuristic' ? 1 : 2;
+  pendingRows.sort((a, b) => rank(a) - rank(b) || b.amount - a.amount);
   renderPreview();
 }
 
@@ -569,8 +580,10 @@ function renderPreview() {
       (t.reason ? ' · <span class="reason">' + esc(t.reason) + '</span>' : '') + '</div>' +
       '</div>' +
       '<div class="tx-amt' + (t.direction === 'in' ? ' in' : '') + '">' + (t.direction === 'in' ? '+' : '-') + fmtMoney(t.amount) + '</div>' +
-      '<select class="pv-cat">' + allCategories().map(c =>
-        '<option value="' + c + '"' + (c === t.category ? ' selected' : '') + '>' + c + '</option>').join('') +
+      '<select class="pv-cat">' +
+      (t.catSource === 'unclassified' ? '<option value="" selected disabled>选分类…</option>' : '') +
+      allCategories().map(c =>
+        '<option value="' + c + '"' + (c === t.category && t.catSource !== 'unclassified' ? ' selected' : '') + '>' + c + '</option>').join('') +
       '</select>' +
       '<label class="train-row small"><input type="checkbox" class="pv-train" checked/>记住</label>' +
       '</div>';
@@ -720,52 +733,76 @@ function renderQueue() {
     host.innerHTML = '<div class="empty">没有待分类的记录，太棒了 🎉</div>';
     return;
   }
-  host.innerHTML = list.map(t => {
-    const sug = t.catSource === 'heuristic' && t.category !== '其他'
-      ? '<span class="sug">建议：' + t.category + (t.reason ? '（' + esc(t.reason) + '）' : '') + '</span>'
-      : '<span class="sug none">无建议</span>';
-    return '<div class="q-row" data-id="' + t.id + '">' +
-      '<div class="tx-main">' +
-      '<div class="tx-payee">' + esc(t.payee) + '</div>' +
-      '<div class="tx-meta">' + t.date + ' ' + (t.time || '') + ' · ' + fmtMoney(t.amount) + '元 ' + sug + '</div>' +
-      '</div>' +
-      '<select class="q-cat">' + allCategories().map(c =>
-        '<option value="' + c + '"' + (c === t.category && t.catSource === 'heuristic' ? ' selected' : '') + '>' + c + '</option>').join('') +
-      '</select>' +
-      '<button class="chip" data-act="save">保存</button>' +
-      '<button class="chip" data-act="skip">忽略</button>' +
+  // 按收款方分组（组按合计金额降序），支持整组一键归类
+  const groups = {};
+  list.forEach(t => { (groups[t.payee] = groups[t.payee] || []).push(t); });
+  const payees = Object.keys(groups).sort((a, b) =>
+    groups[b].reduce((s, t) => s + t.amount, 0) - groups[a].reduce((s, t) => s + t.amount, 0));
+  const catSel = (cls, sel) => '<select class="' + cls + '"><option value=""' + (sel ? '' : ' selected') + ' disabled>选分类…</option>' +
+    allCategories().map(c => '<option value="' + c + '"' + (c === sel ? ' selected' : '') + '>' + c + '</option>').join('') + '</select>';
+  host.innerHTML = payees.map(p => {
+    const rows = groups[p];
+    const sum = rows.reduce((s, t) => s + t.amount, 0);
+    const gSug = rows[0].catSource === 'heuristic' && rows[0].category !== '其他' ? rows[0].category : '';
+    return '<div class="q-group" data-payee="' + esc(p) + '">' +
+      '<div class="q-ghead"><div class="tx-payee">' + esc(p) + '</div>' +
+      '<div class="tx-meta">' + rows.length + ' 笔 · 合计 ' + fmtMoney(sum) + ' 元</div>' +
+      '<div class="q-gact">' + catSel('q-gcat', gSug) +
+      '<button class="chip" data-act="gall">整组归入</button></div></div>' +
+      rows.map(t => {
+        const sug = t.catSource === 'heuristic' && t.category !== '其他'
+          ? '<span class="sug">建议：' + t.category + (t.reason ? '（' + esc(t.reason) + '）' : '') + '</span>'
+          : '<span class="sug none">无建议</span>';
+        return '<div class="q-row" data-id="' + t.id + '">' +
+          '<div class="tx-main">' +
+          '<div class="tx-payee">' + esc(t.payee) + '</div>' +
+          '<div class="tx-meta">' + t.date + ' ' + (t.time || '') + ' · ' + fmtMoney(t.amount) + '元 ' + sug + '</div>' +
+          '</div>' +
+          catSel('q-cat', t.catSource === 'heuristic' && t.category !== '其他' ? t.category : '') +
+          '<button class="chip" data-act="save">保存</button>' +
+          '<button class="chip" data-act="skip">归其他</button>' +
+          '</div>';
+      }).join('') +
       '</div>';
   }).join('');
 
   host.onclick = (e) => {
     const btn = e.target.closest('button[data-act]');
     if (!btn) return;
+    // 整组归入：同收款方全部待分类行一起归
+    if (btn.dataset.act === 'gall') {
+      const g = btn.closest('.q-group');
+      const payee = g.dataset.payee;
+      const cat = g.querySelector('.q-gcat').value;
+      if (!cat) { toast('先选分类'); return; }
+      const list = loadTx();
+      let n = 0;
+      list.forEach(x => {
+        if (x.payee === payee && (x.catSource === 'unclassified' || x.catSource === 'heuristic')) {
+          x.category = cat;
+          x.catSource = 'manual';
+          x.updatedAt = Date.now();
+          n++;
+        }
+      });
+      saveTx(list);
+      if (n && trainOn()) trainPayee(payee, cat);
+      toast('「' + payee + '」' + n + ' 笔全部归入「' + cat + '」');
+      renderQueue();
+      return;
+    }
     const row = btn.closest('.q-row');
     const id = row.dataset.id;
     const t = loadTx().find(x => x.id === id);
     if (!t) return;
     if (btn.dataset.act === 'save') {
       const cat = $('.q-cat', row).value;
+      if (!cat) { toast('先选分类'); return; }
       updateTxCategory(id, cat, true);
-      // 同收款方还有待分类 → 询问是否一并归类
-      const others = queueTx().filter(x => x.id !== id && x.payee === t.payee);
-      if (others.length && confirm('「' + t.payee + '」还有 ' + others.length + ' 笔待分类记录，一并归入「' + cat + '」吗？')) {
-        const list = loadTx();
-        let n = 1;
-        list.forEach(x => {
-          if (x.id !== id && x.payee === t.payee && (x.catSource === 'unclassified' || x.catSource === 'heuristic')) {
-            x.category = cat;
-            x.catSource = 'manual';
-            x.updatedAt = Date.now();
-            n++;
-          }
-        });
-        saveTx(list);
-        toast('「' + t.payee + '」' + n + ' 笔已全部归入「' + cat + '」');
-      }
     } else {
-      // 忽略：标记为已处理（归到其他，不训练）
-      updateTxCategory(id, t.category && t.catSource === 'heuristic' ? t.category : '其他', false, 'manual');
+      // 归其他：确认后归入「其他」（不训练记忆）
+      if (!confirm('把这笔归入「其他」（不再出现在待分类）？')) return;
+      updateTxCategory(id, '其他', false, 'manual');
     }
     renderQueue();
   };
@@ -907,11 +944,11 @@ function renderStats() {
   const dailyBudget = budget ? budget / dim : 0;
   drawBars($('#dayBars'), daily, { target: dailyBudget, height: 200, showVals: true });
 
-  // 分类占比 + 饼图
+  // 分类占比 + 饼图（未确认分类的行单列「待分类」，不混进「其他」）
   const byCat = {};
   const cntCat = {};
   out.forEach(t => {
-    const c = t.category || '其他';
+    const c = dispCat(t);
     byCat[c] = (byCat[c] || 0) + t.amount;
     cntCat[c] = (cntCat[c] || 0) + 1;
   });
@@ -1057,7 +1094,7 @@ function yearStats(year) {
     });
   }
   const byCat = {};
-  out.forEach(t => { const c = t.category || '其他'; byCat[c] = (byCat[c] || 0) + t.amount; });
+  out.forEach(t => { const c = dispCat(t); byCat[c] = (byCat[c] || 0) + t.amount; });
   const cats = Object.keys(byCat).map(c => ({ label: c, v: +byCat[c].toFixed(2), color: catColor(c) })).sort((a, b) => b.v - a.v);
   const byPayee = {};
   out.forEach(t => {
@@ -2107,6 +2144,9 @@ canvas{width:100%;height:200px;display:block}
 .train-row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);cursor:pointer;margin:2px 0}
 .train-row input{width:auto}
 .train-row.small{font-size:10px;white-space:nowrap}
+.q-group{margin:10px 0 2px;border:1px solid var(--line);border-radius:12px;padding:6px 8px}
+.q-ghead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 2px}
+.q-gact{margin-left:auto;display:flex;gap:8px;align-items:center}
 .q-row{display:flex;align-items:center;gap:8px;padding:9px 2px;border-top:1px solid var(--line);flex-wrap:wrap}
 .sug{color:var(--warn)}
 .sug.none{color:var(--muted)}

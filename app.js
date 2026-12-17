@@ -3136,6 +3136,7 @@ function gmBillStage(g, pick, faceEdits) {
       face: r.face, fund: r.wallet || 'cash', chanId: null,
       chanName: r.wallet === 'qb' ? 'Q币余额' : r.wallet === 'apple' ? 'App Store 余额' : '账单直充',
       bonusIds: [], bonusNames: [], paid: paid == null ? 0 : paid, got: r.face,
+      check: !!r.check,
       billPaid: r.billPaid, billFace: r.billFace, billProduct: (r.product || '').slice(0, 30), createdAt: ts(r)
     };
     g.entries.push(entry);

@@ -184,6 +184,41 @@
     <!-- 视图一：选择游戏 -->
     <div id="gmViewGames">
       <h2>选择游戏</h2>
+
+      <!-- 钱包（预存，跨游戏共享）：买 Q币 / App Store 充值是预存，折扣和充值分开算 -->
+      <div class="card" id="gmWalletCard" style="margin-bottom:10px">
+        <h2>钱包（预存）</h2>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:14px">
+          <b id="gmWbQb">Q币 余额 0</b><b id="gmWbApple">App Store 余额 0</b>
+        </div>
+        <details style="margin-top:6px"><summary class="chart-note" style="cursor:pointer">批次明细（先买先花）</summary>
+          <div id="gmWbLayersQb" class="gm-sub" style="margin-top:6px"></div>
+          <div id="gmWbLayersApple" class="gm-sub"></div>
+        </details>
+        <div class="gm-sub" id="gmWbInvest" style="margin-top:6px"></div>
+        <div class="grid g2" style="margin-top:8px">
+          <button class="btn ghost" id="gmDepToggle">＋ 预存</button>
+          <button class="btn ghost" id="gmDepScan">从账单识别预存</button>
+        </div>
+        <div class="card" id="gmDepForm" hidden style="margin-top:8px">
+          <h2>记一笔预存</h2>
+          <div class="grid g2">
+            <div class="field"><label>钱包</label>
+              <select id="gmDepWallet"><option value="qb">Q币</option><option value="apple">App Store</option></select>
+            </div>
+            <div class="field"><label>日期</label><input type="date" id="gmDepDate"/></div>
+          </div>
+          <div class="grid g2">
+            <div class="field"><label>到手面值</label><input type="number" id="gmDepFace" step="1" placeholder="如 100"/></div>
+            <div class="field"><label>实付（元）</label><input type="number" id="gmDepPaid" step="0.01" placeholder="如 86"/></div>
+          </div>
+          <div class="field"><label>备注（可选）</label><input type="text" id="gmDepNote" placeholder="如：小蛇代充"/></div>
+          <button class="btn" id="gmDepAdd">记下预存</button>
+          <div class="chart-note">折扣自动算（实付 ÷ 面值）：买 Q币 面值 100 实付 86 = 86 折。带「送」的（充 1000 送 100）面值填到手 1100。预存的钱当然算游戏花销——只是还没充进游戏。</div>
+        </div>
+        <div id="gmDepList" style="margin-top:8px"></div>
+      </div>
+
       <div id="gmGameCards"></div>
       <div class="grid g2" style="margin-top:10px">
         <input type="text" id="gmNewGameName" placeholder="新游戏名，如：万象棋"/>
@@ -219,9 +254,15 @@
       <!-- 加一笔充值（默认收起） -->
       <div class="card" id="gmChargeForm" hidden>
         <h2>记一笔充值</h2>
+        <label>资金来源</label>
+        <div class="seg" id="gmFundSeg" style="margin:6px 0 10px">
+          <button data-v="cash" class="on">现金（直充/代送）</button>
+          <button data-v="qb">用 Q币余额</button>
+          <button data-v="apple">用 App Store 余额</button>
+        </div>
         <div class="grid g2">
           <div class="field"><label>面值（元标价）</label><input type="number" id="gmFace" step="1" placeholder="如 150"/></div>
-          <div class="field"><label>渠道</label><select id="gmChan"></select></div>
+          <div class="field" id="gmChanField"><label>渠道</label><select id="gmChan"></select></div>
         </div>
         <div class="field">
           <label>实际到账时间（Q币冷却从这算）</label>
@@ -230,7 +271,7 @@
         <label>这次用到的返利选项（可多选）</label>
         <div id="gmBonusBox" style="margin:6px 0 10px"></div>
         <div class="chart-note" id="gmPreview">实付 — · 到手 —</div>
-        <div class="chart-note">面值按元标价算：点券数 ÷10 = 元标价（1500 点券填 150）。总金额 = 实付，折扣、实际使用自动算。</div>
+        <div class="chart-note">面值按元标价算：点券数 ÷10 = 元标价（1500 点券填 150）。现金类：总金额 = 实付；用余额类：现金 0，按批次先买先花扣钱包，现金成本自动算并存快照。</div>
         <button class="btn" id="gmAdd" style="margin-top:10px">记下这笔充值</button>
       </div>
 
@@ -393,8 +434,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261217a"></script>
-<script src="parse.js?v=20261217a"></script>
-<script src="app.js?v=20261217a"></script>
+<script src="rules-seed.js?v=20261217b"></script>
+<script src="parse.js?v=20261217b"></script>
+<script src="app.js?v=20261217b"></script>
 </body>
 </html>

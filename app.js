@@ -617,6 +617,7 @@ function commitImport() {
     }
   });
   saveTx(list);
+  gmScanDeposits(); // 自动划分：账单里的 Q币 / App Store 充值行顺手记成预存
   const meta = loadMeta();
   meta.lastBatch = batch;
   saveMeta(meta);
@@ -635,11 +636,19 @@ function undoLastImport() {
   const batch = meta.lastBatch;
   const list = loadTx();
   const keep = [];
+  const goneKeys = [];
   list.forEach(t => {
-    if (t.importBatch === batch) markDeleted(txDelKey(t.id));
+    if (t.importBatch === batch) { markDeleted(txDelKey(t.id)); goneKeys.push(t.srcTxId || t.id); }
     else keep.push(t);
   });
   saveTx(keep);
+  // 该批账单自动识别出的预存一并撤掉（防重新导入后双算）
+  if (goneKeys.length) {
+    const g = loadGame();
+    const before = g.entries.length;
+    g.entries = g.entries.filter(e => !(e.kind === 'deposit' && e.srcTxId && goneKeys.indexOf(e.srcTxId) >= 0));
+    if (g.entries.length !== before) saveGame(g);
+  }
   meta.lastBatch = '';
   saveMeta(meta);
   refreshUndoBtn();
@@ -1513,11 +1522,25 @@ function importBackup(text) {
       if (!ex) { g.games.push(x); return; }
       (Array.isArray(x.accounts) ? x.accounts : []).forEach(a => { if (a && a.id && !ex.accounts.some(y => y.id === a.id)) ex.accounts.push(a); });
     });
-    (d.game.entries || []).forEach(x => { if (x && x.id && !g.entries.some(y => y.id === x.id)) g.entries.push(x); });
+    (d.game.entries || []).forEach(x => {
+      if (!x || !x.id || g.entries.some(y => y.id === x.id)) return;
+      const e2 = Object.assign({}, x); // 旧扁平备份补默认归属，别让流水进不了任何游戏
+      if (!e2.gameId && g.games[0]) e2.gameId = g.games[0].id;
+      if (!e2.accountId && g.games[0] && g.games[0].accounts && g.games[0].accounts[0]) {
+        e2.accountId = g.games[0].accounts[0].id;
+        e2.accountName = e2.accountName || g.games[0].accounts[0].name;
+      }
+      g.entries.push(e2);
+    });
     // 旧版扁平备份兼容：渠道/选项并入第一个游戏
     const g0 = g.games[0];
     (d.game.channels || []).forEach(x => { if (x && x.id && !g0.channels.some(y => y.id === x.id)) g0.channels.push(x); });
     (d.game.bonuses || []).forEach(x => { if (x && x.id && !g0.bonuses.some(y => y.id === x.id)) g0.bonuses.push(x); });
+    // 已删除的账单预存键并集（防止导入备份后误判预存复活）
+    (Array.isArray(d.game.depSkip) ? d.game.depSkip : []).forEach(k => {
+      g.depSkip = g.depSkip || [];
+      if (k && g.depSkip.indexOf(k) < 0) g.depSkip.push(k);
+    });
     saveGame(g);
   }
   toast('导入完成：新增 ' + added + ' 笔（跳过重复）');
@@ -2427,7 +2450,10 @@ function gmCopyCfg(src) {
 }
 function loadGame() {
   const g = loadLS(LS_GAME, null);
-  if (g && Array.isArray(g.games) && Array.isArray(g.entries)) return g;
+  if (g && Array.isArray(g.games) && Array.isArray(g.entries)) {
+    if ((g.version || 2) < 3) { g.version = 3; saveGame(g); } // v2→v3：旧流水无 fund = 旧单层，不追溯拆层
+    return g;
+  }
   // 首次使用 / 旧版扁平配置迁移：包成默认游戏
   const cfg = (g && Array.isArray(g.channels) && g.channels.length)
     ? { channels: g.channels, bonuses: (Array.isArray(g.bonuses) ? g.bonuses : []) }
@@ -2441,7 +2467,7 @@ function loadGame() {
   const entries = (g && Array.isArray(g.entries)) ? g.entries.map(e => Object.assign({}, e, {
     gameId: e.gameId || 'g-main', accountId: e.accountId || 'a-main', accountName: e.accountName || '主账号'
   })) : [];
-  return { version: 2, selectedGame: 'g-main', games: [first], entries: entries };
+  return { version: 3, selectedGame: 'g-main', games: [first], entries: entries };
 }
 function saveGame(g) { saveLS(LS_GAME, g); }
 function gmCurGame(g) {
@@ -2483,16 +2509,135 @@ function gmRuleText(r) {
   return '代充规则：' + (parts.join(' · ') || '无');
 }
 function gmTotals(entries) {
-  let netCash = 0, gotTotal = 0, charged = 0, used = 0, nCharge = 0, nGain = 0, nTrade = 0, nUse = 0;
+  let netCash = 0, gotTotal = 0, charged = 0, used = 0, cashPaid = 0, walletCost = 0;
+  let nCharge = 0, nGain = 0, nTrade = 0, nUse = 0;
   entries.forEach(e => {
-    if (e.kind === 'charge') { netCash += e.paid; gotTotal += e.got; charged += e.paid; nCharge++; }
+    if (e.kind === 'charge') {
+      // 钱包类充值：现金在预存那步已花，这里计 FIFO 成本快照；现金类/旧单层计实付
+      const cost = (e.fund === 'qb' || e.fund === 'apple') ? ((e.cost && e.cost.total) || 0) : e.paid;
+      netCash += cost; gotTotal += e.got; charged += cost;
+      if (e.fund === 'qb' || e.fund === 'apple') walletCost += cost; else cashPaid += cost;
+      nCharge++;
+    }
     else if (e.kind === 'gain') { if (e.gainType === 'cash') netCash -= e.amount; else gotTotal += e.amount; nGain++; }
     else if (e.kind === 'trade') { if (e.tradeType === 'buy') netCash += e.amount; else netCash -= e.amount; nTrade++; }
     else if (e.kind === 'use') { used += e.amount; nUse++; }
   });
   return { netCash: Math.round(netCash * 100) / 100, gotTotal: Math.round(gotTotal * 100) / 100,
     charged: Math.round(charged * 100) / 100, used: Math.round(used * 100) / 100,
-    remain: Math.round((gotTotal - used) * 100) / 100, nCharge, nGain, nTrade, nUse };
+    remain: Math.round((gotTotal - used) * 100) / 100, nCharge, nGain, nTrade, nUse,
+    cashPaid: Math.round(cashPaid * 100) / 100, walletCost: Math.round(walletCost * 100) / 100 };
+}
+
+/** FIFO 先买先花：layers（旧→新）就地消耗，回消耗明细与溢出面值 */
+function gmFifoConsume(layers, face) {
+  const used = [];
+  let rest = face;
+  for (let i = 0; i < layers.length && rest > 0; i++) {
+    const L = layers[i];
+    if (!(L.face > 0)) continue;
+    const take = Math.min(L.face, rest);
+    used.push({ rate: L.rate, face: Math.round(take * 100) / 100 });
+    L.face = Math.round((L.face - take) * 100) / 100;
+    rest = Math.round((rest - take) * 100) / 100;
+  }
+  return { used: used, overflow: rest };
+}
+
+/** 按档位折扣反推预存面值：降序取第一个使 paid/rate 为整数的 rate<1；反推不出按 1:1 记并标待核对 */
+function gmInferFace(paid, rates) {
+  const rs = (rates || []).filter(r => r > 0 && r < 1).sort((a, b) => b - a);
+  for (let i = 0; i < rs.length; i++) {
+    const face = paid / rs[i];
+    if (Math.abs(face - Math.round(face)) < 0.001 && Math.round(face) > 0) return { face: Math.round(face), rate: rs[i], check: false };
+  }
+  return { face: Math.round(paid * 100) / 100, rate: 1, check: true };
+}
+
+/** 钱包状态：按日期 FIFO 重放预存与钱包类充值（余额动态、可为负；流水成本以记账快照为准） */
+function gmWalletState(entries) {
+  const mk = () => ({ bal: 0, layers: [], depPaid: 0, depFace: 0, avgRate: 1 });
+  const w = { qb: mk(), apple: mk() };
+  const byTime = (a, b) => ((a.date || '') < (b.date || '') ? -1 : (a.date || '') > (b.date || '') ? 1 : (a.createdAt || 0) - (b.createdAt || 0));
+  entries.filter(e => e.kind === 'deposit' && w[e.wallet]).slice().sort(byTime).forEach(e => {
+    const s = w[e.wallet];
+    s.depPaid += e.paid; s.depFace += e.face;
+    s.layers.push({ rate: e.face > 0 ? e.paid / e.face : 1, face: e.face, date: e.date || '' });
+  });
+  let consumedQb = 0, consumedApple = 0;
+  entries.filter(e => e.kind === 'charge' && (e.fund === 'qb' || e.fund === 'apple')).slice().sort(byTime).forEach(e => {
+    gmFifoConsume(w[e.fund].layers, e.face || 0);
+    if (e.fund === 'qb') consumedQb += e.face || 0; else consumedApple += e.face || 0;
+  });
+  [['qb', consumedQb], ['apple', consumedApple]].forEach(([k, consumed]) => {
+    const s = w[k];
+    s.layers = s.layers.filter(L => L.face > 0);
+    s.avgRate = s.depFace > 0 ? s.depPaid / s.depFace : 1;
+    s.depPaid = Math.round(s.depPaid * 100) / 100; s.depFace = Math.round(s.depFace * 100) / 100;
+    s.bal = Math.round((s.depFace - consumed) * 100) / 100;
+  });
+  return w;
+}
+
+/** 全局总账（钱包卡）：总投入含未花预存（App Store/Q币 充值都算游戏花销） */
+function gmGrandTotals(entries) {
+  let depPaid = 0, depFace = 0, cashPaid = 0, recover = 0, buy = 0, sell = 0;
+  entries.forEach(e => {
+    if (e.kind === 'deposit') { depPaid += e.paid; depFace += e.face; }
+    else if (e.kind === 'charge') { if (e.fund !== 'qb' && e.fund !== 'apple') cashPaid += e.paid; }
+    else if (e.kind === 'gain') { if (e.gainType === 'cash') recover += e.amount; }
+    else if (e.kind === 'trade') { if (e.tradeType === 'buy') buy += e.amount; else sell += e.amount; }
+  });
+  return { invest: Math.round((depPaid + cashPaid + buy - recover - sell) * 100) / 100,
+    depPaid: Math.round(depPaid * 100) / 100, depFace: Math.round(depFace * 100) / 100,
+    depRate: depFace > 0 ? depPaid / depFace : 1,
+    cashPaid: Math.round(cashPaid * 100) / 100, recover: Math.round((recover + sell) * 100) / 100 };
+}
+
+/** 从支付账单识别预存（自动划分）：Q币 购买 / App Store（IAP 转账）充值行 → 预存记录
+    识别规则收紧防误判（待账单实物校准）：Q币 行必须含 Q币/QQ充值；App Store 行必须是
+    「App Store 充值」或独立的 IAP（转账）——裸「腾讯充值」多是点券直充现金消费、
+    Apple.com/bill 多是买 App/iCloud，都不算预存。
+    关联键 = 账单单号 srcTxId || 记录 id（撤销重导不双算）；更新只动金额，面值保留
+    （可能被手工核对过）；手填（无 srcTxId）不动；删过的键进 depSkip 不再回来 */
+function gmScanDeposits() {
+  const txs = loadTx();
+  const g = loadGame();
+  const rates = [];
+  g.games.forEach(x => (x.channels || []).forEach(c => { if (c.rate > 0 && c.rate < 1) rates.push(c.rate); }));
+  let added = 0, updated = 0;
+  txs.forEach(tx => {
+    if (tx.direction === 'in') return;
+    const s = ((tx.payee || '') + ' ' + (tx.item || '')).toLowerCase();
+    let wallet = null;
+    if (/q币|qq充值|购买q币/.test(s)) wallet = 'qb';
+    else if (/\biap\b|app ?store.{0,5}充|充.{0,5}app ?store/.test(s)) wallet = 'apple';
+    if (!wallet) return;
+    const key = tx.srcTxId || tx.id;
+    if (!key) return;
+    if (g.depSkip && g.depSkip.indexOf(key) >= 0) return;
+    const paid = Math.round((tx.amount || 0) * 100) / 100;
+    if (!(paid > 0)) return;
+    const exist = g.entries.find(e => e.kind === 'deposit' && e.srcTxId === key);
+    if (exist) {
+      if (exist.paid !== paid) {
+        exist.paid = paid;
+        exist.rate = exist.face > 0 ? Math.round((paid / exist.face) * 10000) / 10000 : 1;
+        updated++;
+      }
+      return;
+    }
+    const inf = gmInferFace(paid, rates);
+    g.entries.push({
+      id: uid('dep'), kind: 'deposit', wallet: wallet,
+      face: inf.face, paid: paid, rate: Math.round((paid / inf.face) * 10000) / 10000,
+      check: inf.check, note: (tx.payee || '').slice(0, 20),
+      date: tx.date || todayISO(), srcTxId: key, createdAt: Date.now()
+    });
+    added++;
+  });
+  if (added || updated) saveGame(g);
+  return { added: added, updated: updated };
 }
 
 let gmView = 'games'; // 'games' 选择游戏 | 'detail' 游戏详情
@@ -2505,6 +2650,53 @@ function renderGame() {
   $('#gmViewDetail').hidden = gmView !== 'detail';
 
   if (gmView === 'games') {
+    // 钱包卡（预存，跨游戏共享）：余额按 钱包 → 折扣批次 两级显示
+    const wst = gmWalletState(g.entries);
+    const gt = gmGrandTotals(g.entries);
+    const wbLine = (s) => s.bal < 0 ? ' · 预存没记全？补一笔预存' : '';
+    $('#gmWbQb').textContent = 'Q币 余额 ' + fmtMoney(wst.qb.bal) + wbLine(wst.qb);
+    $('#gmWbApple').textContent = 'App Store 余额 ' + fmtMoney(wst.apple.bal) + wbLine(wst.apple);
+    const layerText = (s) => s.layers.length
+      ? s.layers.map(L => gmRateText(L.rate) + ' × ' + fmtMoney(L.face)).join(' + ')
+      : '（暂无批次）';
+    $('#gmWbLayersQb').textContent = 'Q币：' + layerText(wst.qb);
+    $('#gmWbLayersApple').textContent = 'App Store：' + layerText(wst.apple);
+    $('#gmWbInvest').textContent = '全部游戏总投入 ' + fmtMoney(gt.invest) + ' 元（含未花预存）· 预存平均折扣 ' +
+      (gt.depFace > 0 ? gmRateText(gt.depRate) : '—') + ' · 充值侧折扣看各游戏';
+
+    // 预存流水（可删；账单识别的带标记）
+    const deps = g.entries.filter(e => e.kind === 'deposit').slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    $('#gmDepList').innerHTML = deps.length ? deps.map(e =>
+      '<div class="gm-row"><div class="gm-main"><div>' + (e.wallet === 'qb' ? '预存·Q币' : '预存·App Store') +
+      ' · 面值 ' + fmtMoney(e.face) + (e.check ? ' · 面值待核对' : '') + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
+      '<div class="gm-sub">' + esc(e.date || '') + (e.srcTxId ? ' · 账单识别' : ' · 手填') + '</div></div>' +
+      '<div class="gm-amt">实付 ' + fmtMoney(e.paid) + '<div class="gm-sub" style="text-align:right">' + gmRateText(e.rate == null ? (e.face > 0 ? e.paid / e.face : 1) : e.rate) + '</div></div>' +
+      '<button class="chip" data-deped="' + e.id + '" title="改面值">✎</button>' +
+      '<button class="del" data-dep="' + e.id + '">×</button></div>').join('')
+      : '<div class="empty">还没有预存记录</div>';
+    $all('#gmDepList button.del').forEach(b => b.onclick = () => {
+      const gg = loadGame();
+      const gone = gg.entries.find(x => x.id === b.dataset.dep);
+      gg.entries = gg.entries.filter(x => x.id !== b.dataset.dep);
+      if (gone && gone.srcTxId) { // 账单识别的预存删了不再回来（误判才删得干净）
+        gg.depSkip = gg.depSkip || [];
+        if (gg.depSkip.indexOf(gone.srcTxId) < 0) gg.depSkip.push(gone.srcTxId);
+      }
+      saveGame(gg); renderGame(); toast('已删除');
+    });
+    $all('#gmDepList button[data-deped]').forEach(b => b.onclick = () => {
+      const gg = loadGame();
+      const e2 = gg.entries.find(x => x.id === b.dataset.deped);
+      if (!e2) return;
+      const v = parseFloat(prompt('到手面值（元标价）', e2.face));
+      if (v > 0) {
+        e2.face = Math.round(v * 100) / 100;
+        e2.rate = Math.round((e2.paid / e2.face) * 10000) / 10000;
+        e2.check = false;
+        saveGame(gg); renderGame(); toast('面值已改：' + gmRateText(e2.paid / e2.face));
+      }
+    });
+
     // 游戏卡片（汇总跨全部账号）
     $('#gmGameCards').innerHTML = g.games.map(x => {
       const t = gmTotals(g.entries.filter(e => e.gameId === x.id));
@@ -2593,8 +2785,8 @@ function renderGame() {
     if (cdChans.length) {
       const cdDays = Math.max.apply(null, cdChans.map(x => x.c.rule.coolDays));
       const cdIds = cdChans.map(x => x.c.id);
-      const cdArr = g.entries.filter(e => e.kind === 'charge' && cdIds.indexOf(e.chanId) >= 0)
-        .map(e => new Date(e.arrival || (e.date + 'T12:00')).getTime()).filter(t => !isNaN(t));
+      const cdArr = g.entries.filter(e => (e.kind === 'charge' && cdIds.indexOf(e.chanId) >= 0) || (e.kind === 'deposit' && e.wallet === 'qb'))
+        .map(e => new Date(e.arrival || ((e.date || '') + 'T12:00')).getTime()).filter(t => !isNaN(t));
       const last = cdArr.length ? Math.max.apply(null, cdArr) : 0;
       if (!last) html += '<div style="color:var(--muted)">还没有代充记录，随时可进</div>';
       else {
@@ -2607,7 +2799,7 @@ function renderGame() {
     const multiGame = g.games.length > 1;
     ruleChans.forEach(x => {
       const c = x.c, r = c.rule;
-      const arr = g.entries.filter(e => e.kind === 'charge' && e.chanId === c.id).map(e => new Date(e.arrival || (e.date + 'T12:00')).getTime()).filter(t => !isNaN(t));
+      const arr = g.entries.filter(e => (e.kind === 'charge' && e.chanId === c.id) || (e.kind === 'deposit' && e.wallet === 'qb')).map(e => new Date(e.arrival || ((e.date || '') + 'T12:00')).getTime()).filter(t => !isNaN(t));
       const week = arr.filter(t => t > now - 7 * 864e5 && t <= now).length;
       html += '<div><b>' + esc((multiGame ? x.gname + '·' : '') + c.name) + '</b> · ' + (Math.round((c.rate || 1) * 1000) / 10) + ' 折' +
         ((r.minFace || r.maxFace) ? ' · 面值 ' + (r.minFace || 1) + '~' + (r.maxFace || '∞') : '') +
@@ -2638,31 +2830,38 @@ function renderGame() {
     box.innerHTML = rows.map(e => {
       const who = (!acct && e.accountName) ? ' · ' + esc(e.accountName) : '';
       if (e.kind === 'charge') {
-        return '<div class="gm-row"><div class="gm-main"><div>' + esc(e.chanName) + ' · 面值 ' + fmtMoney(e.face) + '</div>' +
-          '<div class="gm-sub">' + (e.date || '') + who + (e.bonusNames && e.bonusNames.length ? ' · ' + esc(e.bonusNames.join('、')) : '') + '</div></div>' +
-          '<div class="gm-amt">实付 ' + fmtMoney(e.paid) + '<div class="gm-sub" style="text-align:right">到手 ' + fmtMoney(e.got) + '</div></div>' +
+        const wallet = e.fund === 'qb' || e.fund === 'apple';
+        const title = (wallet ? (e.fund === 'qb' ? '用 Q币' : '用 App Store') : esc(e.chanName || '')) + ' · 面值 ' + fmtMoney(e.face);
+        const sub = esc(e.date || '') + who + (e.bonusNames && e.bonusNames.length ? ' · ' + esc(e.bonusNames.join('、')) : '') +
+          (wallet && e.cost ? ' · ' + gmCostLayersText(e.cost) : '');
+        return '<div class="gm-row"><div class="gm-main"><div>' + title + '</div>' +
+          '<div class="gm-sub">' + sub + '</div></div>' +
+          '<div class="gm-amt">' + (wallet ? '现金成本 ' + fmtMoney((e.cost && e.cost.total) || 0) : '实付 ' + fmtMoney(e.paid)) +
+          '<div class="gm-sub" style="text-align:right">到手 ' + fmtMoney(e.got) + '</div></div>' +
           '<button class="del" data-gm="' + e.id + '">×</button></div>';
       }
       if (e.kind === 'trade') {
         return '<div class="gm-row"><div class="gm-main"><div>' + (e.tradeType === 'buy' ? '买号' : '卖号') + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
-          '<div class="gm-sub">' + (e.date || '') + who + '</div></div>' +
+          '<div class="gm-sub">' + esc(e.date || '') + who + '</div></div>' +
           '<div class="gm-amt' + (e.tradeType === 'sell' ? ' in' : '') + '">' + (e.tradeType === 'buy' ? '成本 ' : '回血 ') + fmtMoney(e.amount) + '</div>' +
           '<button class="del" data-gm="' + e.id + '">×</button></div>';
       }
       if (e.kind === 'use') {
         return '<div class="gm-row"><div class="gm-main"><div>用掉点券' + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
-          '<div class="gm-sub">' + (e.date || '') + who + '</div></div>' +
+          '<div class="gm-sub">' + esc(e.date || '') + who + '</div></div>' +
           '<div class="gm-amt">−' + fmtMoney(e.amount) + '</div>' +
           '<button class="del" data-gm="' + e.id + '">×</button></div>';
       }
       return '<div class="gm-row"><div class="gm-main"><div>' + (e.gainType === 'cash' ? '回血·卖成现金' : '回血·卖成绑定点券') + (e.note ? ' · ' + esc(e.note) : '') + '</div>' +
-        '<div class="gm-sub">' + (e.date || '') + who + '</div></div>' +
+        '<div class="gm-sub">' + esc(e.date || '') + who + '</div></div>' +
         '<div class="gm-amt in">+' + fmtMoney(e.amount) + '</div>' +
         '<button class="del" data-gm="' + e.id + '">×</button></div>';
     }).join('');
     $all('#gmList button.del').forEach(b => b.onclick = () => {
       const gg = loadGame();
+      const gone = gg.entries.find(x => x.id === b.dataset.gm);
       gg.entries = gg.entries.filter(x => x.id !== b.dataset.gm);
+      if (gone && gone.kind === 'charge' && (gone.fund === 'qb' || gone.fund === 'apple')) gmResnapWallet(gg, gone.fund);
       saveGame(gg); renderGame(); toast('已删除');
     });
   }
@@ -2714,16 +2913,74 @@ function renderGame() {
   gmPreview();
 }
 
+/** 资金来源（充值表单）：cash | qb | apple */
+function gmFundSel() {
+  const b = document.querySelector('#gmFundSeg button.on');
+  return (b && b.dataset.v) || 'cash';
+}
+
+/** 按日期 FIFO 重放某钱包的批次消耗（预存改删不触发——成本只跟流水面值/日期有关）。
+    回每笔钱包充值的现金成本快照（毛成本 − 该笔返现 e.cashback）；me 为待记新流水（预演用，
+    createdAt:Infinity 排同日最后）。新增/删除充值流水后用 gmResnapWallet 重排全部快照，
+    回填旧日期也和批次明细对得上。 */
+function gmReplayWallet(entries, fund, me) {
+  const byTime = (a, b) => ((a.date || '') < (b.date || '') ? -1 : (a.date || '') > (b.date || '') ? 1 : (a.createdAt || 0) - (b.createdAt || 0));
+  const deps = entries.filter(e => e.kind === 'deposit' && e.wallet === fund).slice().sort(byTime);
+  const layers = deps.map(e => ({ rate: e.face > 0 ? e.paid / e.face : 1, face: e.face }));
+  const depPaid = deps.reduce((n, e) => n + (e.paid || 0), 0);
+  const depFace = deps.reduce((n, e) => n + (e.face || 0), 0);
+  const avgRate = depFace > 0 ? depPaid / depFace : 1;
+  const chs = entries.filter(e => e.kind === 'charge' && e.fund === fund);
+  const list = (me ? chs.concat([me]) : chs).slice().sort(byTime);
+  return list.map(c => {
+    const r = gmFifoConsume(layers, c.face || 0);
+    const used = r.used.slice();
+    let gross = 0;
+    used.forEach(u => { gross += u.rate * u.face; });
+    if (r.overflow > 0) {
+      gross += r.overflow * avgRate;
+      used.push({ rate: avgRate, face: r.overflow, overflow: true });
+    }
+    return { entry: c, cost: { layers: used, total: Math.max(0, Math.round((gross - (c.cashback || 0)) * 100) / 100) } };
+  });
+}
+
+/** 某钱包全部充值快照按日期 FIFO 重算（新增/删除充值流水后调用；预存改删不调用） */
+function gmResnapWallet(g, fund) {
+  gmReplayWallet(g.entries, fund).forEach(x => { x.entry.cost = x.cost; });
+}
+
+/** cost.layers 的展示文案：86 折×100 + 83.5 折×50 */
+function gmCostLayersText(cost) {
+  return (cost && cost.layers ? cost.layers : [])
+    .map(L => gmRateText(L.rate) + '×' + fmtMoney(L.face) + (L.overflow ? '（预存不足，按均价）' : '')).join(' + ');
+}
+
 function gmPreview() {
   const g = loadGame();
   const gm = gmCurGame(g);
   const face = parseFloat($('#gmFace').value) || 0;
-  const chan = gm.channels.find(c => c.id === $('#gmChan').value);
+  const fund = gmFundSel();
   const ids = $all('#gmBonusBox input:checked').map(i => i.value);
   const bonuses = gm.bonuses.filter(b => ids.indexOf(b.id) >= 0);
   if (!face) { $('#gmPreview').textContent = '实付 — · 到手 —'; return; }
-  const r = gmCalcCharge(face, chan, bonuses);
-  $('#gmPreview').textContent = '实付 ' + fmtMoney(r.paid) + ' 元 · 到手 ' + fmtMoney(r.got) + ' 元标价 · 本笔 ' + gmRateText(r.paid / r.got);
+  if (fund === 'cash') {
+    const chan = gm.channels.find(c => c.id === $('#gmChan').value);
+    const r = gmCalcCharge(face, chan, bonuses);
+    $('#gmPreview').textContent = '实付 ' + fmtMoney(r.paid) + ' 元 · 到手 ' + fmtMoney(r.got) + ' 元标价 · 本笔 ' + gmRateText(r.paid / r.got);
+    return;
+  }
+  const w = gmWalletState(g.entries)[fund];
+  let got = face, cashback = 0;
+  bonuses.forEach(b => {
+    const v = b.unit === 'pct' ? face * b.value / 100 : b.value;
+    if (b.kind === 'cash') cashback += v; else got += v;
+  });
+  const me = { __me: true, kind: 'charge', fund: fund, face: face, cashback: cashback,
+    date: (($('#gmArrival').value || '').slice(0, 10) || todayISO()), createdAt: Infinity };
+  const rep = gmReplayWallet(g.entries, fund, me);
+  const cost = rep.filter(x => x.entry.__me)[0].cost;
+  $('#gmPreview').textContent = '现金成本 ' + fmtMoney(cost.total) + ' 元（' + gmCostLayersText(cost) + '）· 到手 ' + fmtMoney(Math.round(got * 100) / 100) + ' 元标价 · 本笔 ' + gmRateText(cost.total / (got || 1));
 }
 
 function initGame() {
@@ -2731,6 +2988,14 @@ function initGame() {
   $('#gmFace').oninput = gmPreview;
   $('#gmChan').onchange = gmPreview;
   $('#gmBonusBox').addEventListener('change', gmPreview);
+
+  // 资金来源：钱包类隐藏渠道（折扣在预存层已算）
+  $all('#gmFundSeg button').forEach(b => b.onclick = () => {
+    $all('#gmFundSeg button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    $('#gmChanField').hidden = gmFundSel() !== 'cash';
+    gmPreview();
+  });
 
   // 新游戏：复制当前游戏的渠道+返利做模板
   $('#gmGameAdd').onclick = () => {
@@ -2792,33 +3057,55 @@ function initGame() {
     toast('已添加账号「' + a.name + '」');
   };
 
-  // 记一笔充值
+  // 记一笔充值（资金来源分流：现金类走渠道折扣；钱包类扣批次存成本快照）
   $('#gmAdd').onclick = () => {
     const g = loadGame(); const gm = gmCurGame(g);
     const acct = gmRecordAcct(gm);
     if (!acct) { toast('先添加账号'); return; }
     const face = parseFloat($('#gmFace').value) || 0;
     if (face <= 0) { toast('先填面值'); return; }
-    const chan = gm.channels.find(c => c.id === $('#gmChan').value);
-    if (!chan) { toast('先选渠道'); return; }
-    if (chan.rule && chan.rule.minFace && face < chan.rule.minFace) { toast(chan.name + ' 面值 ' + chan.rule.minFace + ' 元起'); return; }
-    if (chan.rule && chan.rule.maxFace && face > chan.rule.maxFace) { toast(chan.name + ' 单笔最多 ' + chan.rule.maxFace + ' 元标价，换高档位'); return; }
+    const fund = gmFundSel();
     const ids = $all('#gmBonusBox input:checked').map(i => i.value);
     const bonuses = gm.bonuses.filter(b => ids.indexOf(b.id) >= 0);
-    const r = gmCalcCharge(face, chan, bonuses);
     const arrival = $('#gmArrival').value || '';
-    g.entries.push({
+    const base = {
       id: uid('ge'), kind: 'charge', gameId: gm.id, accountId: acct.id, accountName: acct.name,
       date: (arrival.slice(0, 10) || todayISO()), arrival: arrival,
-      face: face, chanId: chan.id, chanName: chan.name,
-      bonusIds: ids, bonusNames: bonuses.map(b => b.name),
-      paid: r.paid, got: r.got, createdAt: Date.now()
+      face: Math.round(face * 100) / 100, fund: fund, bonusIds: ids, bonusNames: bonuses.map(b => b.name), createdAt: Date.now()
+    };
+    if (fund === 'cash') {
+      const chan = gm.channels.find(c => c.id === $('#gmChan').value);
+      if (!chan) { toast('先选渠道'); return; }
+      if (chan.rule && chan.rule.minFace && face < chan.rule.minFace) { toast(chan.name + ' 面值 ' + chan.rule.minFace + ' 元起'); return; }
+      if (chan.rule && chan.rule.maxFace && face > chan.rule.maxFace) { toast(chan.name + ' 单笔最多 ' + chan.rule.maxFace + ' 元标价，换高档位'); return; }
+      const r = gmCalcCharge(face, chan, bonuses);
+      base.chanId = chan.id; base.chanName = chan.name;
+      base.paid = r.paid; base.got = r.got;
+      g.entries.push(base);
+      saveGame(g);
+      $('#gmFace').value = '';
+      $all('#gmBonusBox input:checked').forEach(i => i.checked = false);
+      renderGame();
+      toast('已记：实付 ' + fmtMoney(r.paid) + '，到手 ' + fmtMoney(r.got));
+      return;
+    }
+    // 钱包类：现金 0，按日期 FIFO 扣批次存成本快照（返现折进成本 e.cashback，返券加到手）
+    const w = gmWalletState(g.entries)[fund];
+    let got = face, cashback = 0;
+    bonuses.forEach(b => {
+      const v = b.unit === 'pct' ? face * b.value / 100 : b.value;
+      if (b.kind === 'cash') cashback += v; else got += v;
     });
+    got = Math.round(got * 100) / 100;
+    base.chanId = null; base.chanName = fund === 'qb' ? 'Q币余额' : 'App Store 余额';
+    base.paid = 0; base.got = got; base.cashback = Math.round(cashback * 100) / 100;
+    g.entries.push(base);
+    gmResnapWallet(g, fund); // 新增充值 → 该钱包快照按日期 FIFO 重排（回填旧日期也和批次明细一致）
     saveGame(g);
     $('#gmFace').value = '';
     $all('#gmBonusBox input:checked').forEach(i => i.checked = false);
     renderGame();
-    toast('已记：实付 ' + fmtMoney(r.paid) + '，到手 ' + fmtMoney(r.got));
+    toast('已记：现金成本 ' + fmtMoney(base.cost.total) + '，到手 ' + fmtMoney(got) + (w.bal < face ? ' · 预存没记全，补一笔预存' : ''));
   };
 
   // 回血
@@ -2875,6 +3162,38 @@ function initGame() {
     $('#gmUseAmt').value = ''; $('#gmUseNote').value = '';
     renderGame();
     toast('已记用掉点券');
+  };
+
+  // 预存（买 Q币 / App Store 充值）：钱包层记录，折扣在这层算
+  $('#gmDepToggle').onclick = () => {
+    const f = $('#gmDepForm');
+    f.hidden = !f.hidden;
+    $('#gmDepToggle').classList.toggle('ghost', f.hidden);
+    if (!f.hidden) $('#gmDepDate').value = todayISO();
+  };
+  $('#gmDepAdd').onclick = () => {
+    const g = loadGame();
+    const wallet = $('#gmDepWallet').value === 'apple' ? 'apple' : 'qb';
+    const face = parseFloat($('#gmDepFace').value) || 0;
+    const paid = parseFloat($('#gmDepPaid').value) || 0;
+    if (face <= 0 || paid <= 0) { toast('填到手面值和实付'); return; }
+    g.entries.push({
+      id: uid('dep'), kind: 'deposit', wallet: wallet,
+      face: Math.round(face * 100) / 100, paid: Math.round(paid * 100) / 100,
+      rate: Math.round((paid / face) * 10000) / 10000,
+      note: ($('#gmDepNote').value || '').trim(),
+      date: $('#gmDepDate').value || todayISO(), createdAt: Date.now()
+    });
+    saveGame(g);
+    $('#gmDepFace').value = ''; $('#gmDepPaid').value = ''; $('#gmDepNote').value = '';
+    renderGame();
+    toast('预存已记：' + gmRateText(paid / face));
+  };
+  $('#gmDepScan').onclick = () => {
+    const r = gmScanDeposits();
+    renderGame();
+    toast(r.added + r.updated === 0 ? '没有识别到新的预存行（或已识别过）'
+      : '账单识别预存：新增 ' + r.added + ' · 更新 ' + r.updated + '（面值待核对的记得看一眼）');
   };
 
   // 添加渠道（作用于当前游戏）

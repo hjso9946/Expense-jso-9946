@@ -591,8 +591,14 @@ function classifyTx(t, keywords, mem) {
   let hit = ruleClassify(payee, keywords);
   if (!hit && (t.item || t.note)) hit = ruleClassify(payee + ' ' + (t.item || '') + ' ' + (t.note || ''), keywords);
   if (hit) {
+    let cat = hit.category;
+    // 品牌二义（用户口径）：迪士尼=购物/餐饮——商品说明带食物词归餐饮
+    if (cat === '购物' && /迪士尼/.test(payee + ' ' + (t.item || '')) &&
+        /餐|食|饭|粥|面|粉|饺|小吃|甜品|蛋糕|面包|咖啡|奶茶|茶饮|冰淇淋|炸鸡|汉堡/.test(t.item || '')) {
+      cat = '餐饮';
+    }
     return {
-      category: hit.category, catSource: 'rule', catConfidence: 0.9,
+      category: cat, catSource: 'rule', catConfidence: 0.9,
       reason: '关键词「' + hit.kw + '」' + (hit.sub ? '·' + hit.sub : '')
     };
   }

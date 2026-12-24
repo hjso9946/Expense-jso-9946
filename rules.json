@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "updated": "2026-12-01",
+  "version": 5,
+  "updated": "2026-12-24",
   "keywords": [
     {
       "kw": "美团",
@@ -358,6 +358,754 @@
     },
     {
       "kw": "退款商家",
+      "category": "购物"
+    },
+    {
+      "kw": "UNIQLO",
+      "category": "购物"
+    },
+    {
+      "kw": "优衣库",
+      "category": "购物"
+    },
+    {
+      "kw": "MUJI",
+      "category": "购物"
+    },
+    {
+      "kw": "无印良品",
+      "category": "购物"
+    },
+    {
+      "kw": "ZARA",
+      "category": "购物"
+    },
+    {
+      "kw": "H&M",
+      "category": "购物"
+    },
+    {
+      "kw": "安踏",
+      "category": "购物"
+    },
+    {
+      "kw": "李宁",
+      "category": "购物"
+    },
+    {
+      "kw": "耐克",
+      "category": "购物"
+    },
+    {
+      "kw": "阿迪达斯",
+      "category": "购物"
+    },
+    {
+      "kw": "华为",
+      "category": "购物"
+    },
+    {
+      "kw": "得物",
+      "category": "购物"
+    },
+    {
+      "kw": "唯品会",
+      "category": "购物"
+    },
+    {
+      "kw": "山姆",
+      "category": "购物"
+    },
+    {
+      "kw": "盒马",
+      "category": "购物"
+    },
+    {
+      "kw": "永辉",
+      "category": "购物"
+    },
+    {
+      "kw": "家乐福",
+      "category": "购物"
+    },
+    {
+      "kw": "沃尔玛",
+      "category": "购物"
+    },
+    {
+      "kw": "大润发",
+      "category": "购物"
+    },
+    {
+      "kw": "宜家",
+      "category": "购物"
+    },
+    {
+      "kw": "IKEA",
+      "category": "购物"
+    },
+    {
+      "kw": "途虎",
+      "category": "购物"
+    },
+    {
+      "kw": "FAIRPRICE",
+      "category": "购物"
+    },
+    {
+      "kw": "SPORTS DIRECT",
+      "category": "购物"
+    },
+    {
+      "kw": "超市",
+      "category": "购物"
+    },
+    {
+      "kw": "商场",
+      "category": "购物"
+    },
+    {
+      "kw": "百货",
+      "category": "购物"
+    },
+    {
+      "kw": "服饰",
+      "category": "购物"
+    },
+    {
+      "kw": "衣服",
+      "category": "购物"
+    },
+    {
+      "kw": "服装",
+      "category": "购物"
+    },
+    {
+      "kw": "数码",
+      "category": "购物"
+    },
+    {
+      "kw": "电器",
+      "category": "购物"
+    },
+    {
+      "kw": "鞋",
+      "category": "购物"
+    },
+    {
+      "kw": "包",
+      "category": "购物"
+    },
+    {
+      "kw": "全家",
+      "category": "餐饮"
+    },
+    {
+      "kw": "罗森",
+      "category": "餐饮"
+    },
+    {
+      "kw": "7-11",
+      "category": "餐饮"
+    },
+    {
+      "kw": "7-Eleven",
+      "category": "餐饮"
+    },
+    {
+      "kw": "柒一拾壹",
+      "category": "餐饮"
+    },
+    {
+      "kw": "便利蜂",
+      "category": "餐饮"
+    },
+    {
+      "kw": "美宜佳",
+      "category": "餐饮"
+    },
+    {
+      "kw": "便利店",
+      "category": "餐饮"
+    },
+    {
+      "kw": "张亮",
+      "category": "餐饮"
+    },
+    {
+      "kw": "ZHANG LIANG",
+      "category": "餐饮"
+    },
+    {
+      "kw": "馬記永",
+      "category": "餐饮"
+    },
+    {
+      "kw": "马记永",
+      "category": "餐饮"
+    },
+    {
+      "kw": "沙县",
+      "category": "餐饮"
+    },
+    {
+      "kw": "兰州拉面",
+      "category": "餐饮"
+    },
+    {
+      "kw": "老乡鸡",
+      "category": "餐饮"
+    },
+    {
+      "kw": "真功夫",
+      "category": "餐饮"
+    },
+    {
+      "kw": "老娘舅",
+      "category": "餐饮"
+    },
+    {
+      "kw": "和府捞面",
+      "category": "餐饮"
+    },
+    {
+      "kw": "大米先生",
+      "category": "餐饮"
+    },
+    {
+      "kw": "乡村基",
+      "category": "餐饮"
+    },
+    {
+      "kw": "塔斯汀",
+      "category": "餐饮"
+    },
+    {
+      "kw": "华莱士",
+      "category": "餐饮"
+    },
+    {
+      "kw": "德克士",
+      "category": "餐饮"
+    },
+    {
+      "kw": "汉堡王",
+      "category": "餐饮"
+    },
+    {
+      "kw": "西贝",
+      "category": "餐饮"
+    },
+    {
+      "kw": "太二",
+      "category": "餐饮"
+    },
+    {
+      "kw": "呷哺",
+      "category": "餐饮"
+    },
+    {
+      "kw": "小龙坎",
+      "category": "餐饮"
+    },
+    {
+      "kw": "茶百道",
+      "category": "餐饮"
+    },
+    {
+      "kw": "古茗",
+      "category": "餐饮"
+    },
+    {
+      "kw": "霸王茶姬",
+      "category": "餐饮"
+    },
+    {
+      "kw": "沪上阿姨",
+      "category": "餐饮"
+    },
+    {
+      "kw": "Tims",
+      "category": "餐饮"
+    },
+    {
+      "kw": "Manner",
+      "category": "餐饮"
+    },
+    {
+      "kw": "库迪",
+      "category": "餐饮"
+    },
+    {
+      "kw": "咖啡",
+      "category": "餐饮"
+    },
+    {
+      "kw": "奶茶",
+      "category": "餐饮"
+    },
+    {
+      "kw": "面包",
+      "category": "餐饮"
+    },
+    {
+      "kw": "蛋糕",
+      "category": "餐饮"
+    },
+    {
+      "kw": "火锅",
+      "category": "餐饮"
+    },
+    {
+      "kw": "烧烤",
+      "category": "餐饮"
+    },
+    {
+      "kw": "快餐",
+      "category": "餐饮"
+    },
+    {
+      "kw": "外卖",
+      "category": "餐饮"
+    },
+    {
+      "kw": "便当",
+      "category": "餐饮"
+    },
+    {
+      "kw": "早餐",
+      "category": "餐饮"
+    },
+    {
+      "kw": "午餐",
+      "category": "餐饮"
+    },
+    {
+      "kw": "晚餐",
+      "category": "餐饮"
+    },
+    {
+      "kw": "拉面",
+      "category": "餐饮"
+    },
+    {
+      "kw": "麻辣烫",
+      "category": "餐饮"
+    },
+    {
+      "kw": "螺蛳粉",
+      "category": "餐饮"
+    },
+    {
+      "kw": "炸鸡",
+      "category": "餐饮"
+    },
+    {
+      "kw": "汉堡",
+      "category": "餐饮"
+    },
+    {
+      "kw": "披萨",
+      "category": "餐饮"
+    },
+    {
+      "kw": "寿司",
+      "category": "餐饮"
+    },
+    {
+      "kw": "沙拉",
+      "category": "餐饮"
+    },
+    {
+      "kw": "轻食",
+      "category": "餐饮"
+    },
+    {
+      "kw": "甜品",
+      "category": "餐饮"
+    },
+    {
+      "kw": "冰淇淋",
+      "category": "餐饮"
+    },
+    {
+      "kw": "茶饮",
+      "category": "餐饮"
+    },
+    {
+      "kw": "果汁",
+      "category": "餐饮"
+    },
+    {
+      "kw": "水果",
+      "category": "餐饮"
+    },
+    {
+      "kw": "生鲜",
+      "category": "餐饮"
+    },
+    {
+      "kw": "食堂",
+      "category": "餐饮"
+    },
+    {
+      "kw": "餐厅",
+      "category": "餐饮"
+    },
+    {
+      "kw": "饭店",
+      "category": "餐饮"
+    },
+    {
+      "kw": "面馆",
+      "category": "餐饮"
+    },
+    {
+      "kw": "小吃",
+      "category": "餐饮"
+    },
+    {
+      "kw": "烘焙",
+      "category": "餐饮"
+    },
+    {
+      "kw": "糕点",
+      "category": "餐饮"
+    },
+    {
+      "kw": "百度平台商家",
+      "category": "交通"
+    },
+    {
+      "kw": "百度地图",
+      "category": "交通"
+    },
+    {
+      "kw": "交通卡",
+      "category": "交通"
+    },
+    {
+      "kw": "云停车",
+      "category": "交通"
+    },
+    {
+      "kw": "停车",
+      "category": "交通"
+    },
+    {
+      "kw": "加油站",
+      "category": "交通"
+    },
+    {
+      "kw": "代驾",
+      "category": "交通"
+    },
+    {
+      "kw": "机票",
+      "category": "交通"
+    },
+    {
+      "kw": "火车票",
+      "category": "交通"
+    },
+    {
+      "kw": "高铁",
+      "category": "交通"
+    },
+    {
+      "kw": "汽车票",
+      "category": "交通"
+    },
+    {
+      "kw": "滴滴出行",
+      "category": "交通"
+    },
+    {
+      "kw": "亿通行",
+      "category": "交通"
+    },
+    {
+      "kw": "随申行",
+      "category": "交通"
+    },
+    {
+      "kw": "打车",
+      "category": "交通"
+    },
+    {
+      "kw": "网约车",
+      "category": "交通"
+    },
+    {
+      "kw": "出租",
+      "category": "交通"
+    },
+    {
+      "kw": "丰巢",
+      "category": "居家"
+    },
+    {
+      "kw": "菜鸟",
+      "category": "居家"
+    },
+    {
+      "kw": "快递",
+      "category": "居家"
+    },
+    {
+      "kw": "家政",
+      "category": "居家"
+    },
+    {
+      "kw": "保洁",
+      "category": "居家"
+    },
+    {
+      "kw": "维修",
+      "category": "居家"
+    },
+    {
+      "kw": "洗衣",
+      "category": "居家"
+    },
+    {
+      "kw": "干洗",
+      "category": "居家"
+    },
+    {
+      "kw": "搬家",
+      "category": "居家"
+    },
+    {
+      "kw": "家具",
+      "category": "居家"
+    },
+    {
+      "kw": "装修",
+      "category": "居家"
+    },
+    {
+      "kw": "话费",
+      "category": "通讯"
+    },
+    {
+      "kw": "宽带",
+      "category": "通讯"
+    },
+    {
+      "kw": "流量",
+      "category": "通讯"
+    },
+    {
+      "kw": "电影",
+      "category": "娱乐"
+    },
+    {
+      "kw": "影院",
+      "category": "娱乐"
+    },
+    {
+      "kw": "剧本杀",
+      "category": "娱乐"
+    },
+    {
+      "kw": "KTV",
+      "category": "娱乐"
+    },
+    {
+      "kw": "景区",
+      "category": "娱乐"
+    },
+    {
+      "kw": "门票",
+      "category": "娱乐"
+    },
+    {
+      "kw": "演出",
+      "category": "娱乐"
+    },
+    {
+      "kw": "音乐会",
+      "category": "娱乐"
+    },
+    {
+      "kw": "展览",
+      "category": "娱乐"
+    },
+    {
+      "kw": "游乐",
+      "category": "娱乐"
+    },
+    {
+      "kw": "温泉",
+      "category": "娱乐"
+    },
+    {
+      "kw": "滑雪",
+      "category": "娱乐"
+    },
+    {
+      "kw": "盲盒",
+      "category": "娱乐"
+    },
+    {
+      "kw": "泡泡玛特",
+      "category": "娱乐"
+    },
+    {
+      "kw": "乐高",
+      "category": "娱乐"
+    },
+    {
+      "kw": "夜校",
+      "category": "教育学习"
+    },
+    {
+      "kw": "培训",
+      "category": "教育学习"
+    },
+    {
+      "kw": "网课",
+      "category": "教育学习"
+    },
+    {
+      "kw": "书店",
+      "category": "教育学习"
+    },
+    {
+      "kw": "图书",
+      "category": "教育学习"
+    },
+    {
+      "kw": "教育",
+      "category": "教育学习"
+    },
+    {
+      "kw": "学费",
+      "category": "教育学习"
+    },
+    {
+      "kw": "课程",
+      "category": "教育学习"
+    },
+    {
+      "kw": "文具",
+      "category": "教育学习"
+    },
+    {
+      "kw": "药房",
+      "category": "医疗健康"
+    },
+    {
+      "kw": "诊所",
+      "category": "医疗健康"
+    },
+    {
+      "kw": "体检",
+      "category": "医疗健康"
+    },
+    {
+      "kw": "口腔",
+      "category": "医疗健康"
+    },
+    {
+      "kw": "眼科",
+      "category": "医疗健康"
+    },
+    {
+      "kw": "药店",
+      "category": "医疗健康"
+    },
+    {
+      "kw": "礼物",
+      "category": "人情往来"
+    },
+    {
+      "kw": "礼品",
+      "category": "人情往来"
+    },
+    {
+      "kw": "婚礼",
+      "category": "人情往来"
+    },
+    {
+      "kw": "随礼",
+      "category": "人情往来"
+    },
+    {
+      "kw": "迪士尼",
+      "category": "购物"
+    },
+    {
+      "kw": "顺丰",
+      "category": "居家"
+    },
+    {
+      "kw": "速运",
+      "category": "居家"
+    },
+    {
+      "kw": "中通",
+      "category": "居家"
+    },
+    {
+      "kw": "圆通",
+      "category": "居家"
+    },
+    {
+      "kw": "申通",
+      "category": "居家"
+    },
+    {
+      "kw": "韵达",
+      "category": "居家"
+    },
+    {
+      "kw": "极兔",
+      "category": "居家"
+    },
+    {
+      "kw": "LAWSON",
+      "category": "餐饮"
+    },
+    {
+      "kw": "肉骨茶",
+      "category": "餐饮"
+    },
+    {
+      "kw": "BAK KUT",
+      "category": "餐饮"
+    },
+    {
+      "kw": "PHARMACY",
+      "category": "医疗健康"
+    },
+    {
+      "kw": "泸溪河",
+      "category": "餐饮"
+    },
+    {
+      "kw": "肉饼",
+      "category": "餐饮"
+    },
+    {
+      "kw": "鲜花",
+      "category": "购物"
+    },
+    {
+      "kw": "宠物",
+      "category": "购物"
+    },
+    {
+      "kw": "美甲",
+      "category": "购物"
+    },
+    {
+      "kw": "美发",
+      "category": "购物"
+    },
+    {
+      "kw": "理发",
       "category": "购物"
     }
   ]

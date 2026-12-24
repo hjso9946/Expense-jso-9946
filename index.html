@@ -206,7 +206,7 @@
           <textarea id="gmBillPaste" rows="4" placeholder="账单行直接粘这里（微信 / 支付宝导出文本也行），例如：&#10;2026-12-17 14:14 Q币*30 微信支付 28&#10;2026-12-17 15:00 点券*1980 Q币支付 198&#10;2026-12-17 15:01 点券*1980 苹果应用内支付（IAP） —" style="width:100%;font-size:12px"></textarea>
           <button class="btn ghost" id="gmBillPasteBtn" style="margin-top:6px">识别这些行</button>
         </div>
-        <div class="chart-note">账单自动划分（网页自己算，不依赖 Claude）：微信 xlsx / 支付宝 csv / JSON / 文本都认<button class="gm-info" type="button">i</button><div class="gm-info-body"><b>商品名定类型</b>——Q币×N = 预存（买 Q币，折扣在这层）；点券类 = 充值（充进游戏）；收入+游戏语境 = 回血。<b>来源定资金</b>——Q币支付 → 扣 Q币 余额；IAP → App Store 预存先扣、不够走现金 1:1；微信 / QQ钱包 → 现金直充。面值从商品名认（点券×1980 = 198 元、Q币×30 = 30 预存）；真实导出里非游戏行自动跳过。</div></div>
+        <div class="chart-note">账单自动划分（网页自己算，不依赖 Claude）：微信 xlsx / 支付宝 csv / JSON / 文本都认<button class="gm-info" type="button">i</button><div class="gm-info-body"><b>商品名定类型</b>——Q币×N = 预存（买 Q币，折扣在这层）；点券类 = 充值（充进游戏）；收入+游戏语境 = 回血。<b>来源定资金</b>——Q币支付 → 扣 Q币 余额；App Store 实际充值 → 预存先扣、不够走现金 1:1；微信 / QQ钱包 → 现金直充。面值从商品名认（点券×1980 = 198 元、Q币×30 = 30 预存）；真实导出里非游戏行自动跳过。</div></div>
         <div class="card" id="gmBillPreview" hidden style="margin-top:8px"></div>
         <div class="card" id="gmDepForm" hidden style="margin-top:8px">
           <h2>记一笔预存</h2>
@@ -468,8 +468,8 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261224a"></script>
-<script src="parse.js?v=20261224a"></script>
-<script src="app.js?v=20261224a"></script>
+<script src="rules-seed.js?v=20261224b"></script>
+<script src="parse.js?v=20261224b"></script>
+<script src="app.js?v=20261224b"></script>
 </body>
 </html>

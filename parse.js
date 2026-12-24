@@ -322,6 +322,16 @@ function normalizeDirection(s) {
 
 const SKIP_STATUS = /交易关闭|交易失败|等待付款|已全额退款|关闭/;
 
+/** 账单自带打码的收款方（支付宝 ****4 / it_***@meituan.com，纯 ASCII+* 无汉字）→ 用商品说明补名；
+ *  含汉字的 *（华为**店、小红书用户一***尼）是文件里最好的名字，保留不动。 */
+function fixMaskedPayee(payee, item) {
+  payee = String(payee || '').trim();
+  const masked = payee.indexOf('*') >= 0 && !/[一-龥]/.test(payee);
+  const it = String(item || '').trim().replace(/[-－][^-－]*App[-－]\d{6,}.*$/i, '').trim();
+  if (payee && !masked) return payee;
+  return it || payee || '未知收款方';
+}
+
 /**
  * 用 map 把一行规整成交易草稿。
  * 返回 null 表示该行应跳过（状态过滤 / 金额解析失败）。
@@ -338,7 +348,7 @@ function normalizeRow(cells, map, source) {
     if (map.dir == null) dir = 'out'; // 未映射收/支列 → 默认支出
     else return null;                 // 映射了但值为 不计收支/空：跳过
   }
-  const payee = get('payee') || get('item') || '未知收款方';
+  const payee = fixMaskedPayee(get('payee'), get('item'));
   return {
     date: t.date,
     time: t.time,

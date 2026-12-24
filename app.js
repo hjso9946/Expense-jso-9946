@@ -739,7 +739,8 @@ function renderQueue() {
   const payees = Object.keys(groups).sort((a, b) =>
     groups[b].reduce((s, t) => s + t.amount, 0) - groups[a].reduce((s, t) => s + t.amount, 0));
   const catSel = (cls, sel) => '<select class="' + cls + '"><option value=""' + (sel ? '' : ' selected') + ' disabled>选分类…</option>' +
-    allCategories().map(c => '<option value="' + c + '"' + (c === sel ? ' selected' : '') + '>' + c + '</option>').join('') + '</select>';
+    allCategories().map(c => '<option value="' + c + '"' + (c === sel ? ' selected' : '') + '>' + c + '</option>').join('') +
+    '<option value="__add__">＋ 新建分类…</option></select>';
   host.innerHTML = payees.map(p => {
     const rows = groups[p];
     const sum = rows.reduce((s, t) => s + t.amount, 0);
@@ -765,6 +766,25 @@ function renderQueue() {
       }).join('') +
       '</div>';
   }).join('');
+
+  // 下拉里「＋ 新建分类…」：当场加分类并给当前下拉选上（同设置页「添加分类」）
+  host.onchange = (e) => {
+    const sel = e.target.closest('select');
+    if (!sel || sel.value !== '__add__') return;
+    const name = (window.prompt('新分类名称（如：宠物）') || '').trim();
+    if (!name) { sel.value = ''; return; }
+    if (allCategories().indexOf(name) >= 0) { toast('「' + name + '」已存在'); sel.value = name; return; }
+    saveCats(loadCats().concat([name]));
+    host.querySelectorAll('select').forEach(s => {
+      if (Array.prototype.some.call(s.options, o => o.value === name)) return;
+      const opt = document.createElement('option');
+      opt.value = name; opt.textContent = name;
+      s.insertBefore(opt, s.querySelector('option[value="__add__"]'));
+    });
+    sel.value = name;
+    refreshCatUIs();
+    toast('已添加分类：' + name);
+  };
 
   host.onclick = (e) => {
     const btn = e.target.closest('button[data-act]');
@@ -4466,8 +4486,23 @@ function initGame() {
 }
 
 /* ---------- 启动 ---------- */
+/** 一次性修复：账单自带打码的收款方（如 ****4）用商品说明补名（fixMaskedPayee 同款规则） */
+function repairMaskedPayees() {
+  const meta = loadMeta();
+  if (meta.maskPayeeFix) return;
+  const list = loadTx();
+  let n = 0;
+  list.forEach(t => {
+    const p = fixMaskedPayee(t.payee, t.item || '');
+    if (p !== t.payee) { t.payee = p; n++; }
+  });
+  if (n) saveTx(list);
+  meta.maskPayeeFix = 1; saveMeta(meta);
+}
+
 (function boot() {
   gcDeletes();
+  repairMaskedPayees();
   mergeSeedRules();
   initTabs();
   initList();

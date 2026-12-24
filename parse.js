@@ -559,8 +559,14 @@ function classifyTx(t, keywords, mem) {
   if (m && m.category) {
     return { category: m.category, catSource: 'memory', catConfidence: 1, reason: '记住的收款方' };
   }
-  // Layer 1 关键词
-  const hit = ruleClassify(payee, keywords);
+  // 大额转账（>5000）：默认归「其他」不进待分类（用户口径 2026-12-24）
+  const blob = (t.typ || '') + ' ' + (t.item || '') + ' ' + (t.note || '') + ' ' + payee;
+  if ((+t.amount || 0) >= 5000 && /转账|转入|转出/.test(blob)) {
+    return { category: '其他', catSource: 'rule', catConfidence: 0.8, reason: '大额转账（>5000）默认归其他' };
+  }
+  // Layer 1 关键词（打码收款方如 ****4 时商品说明一起参与匹配，靠商品补判断）
+  let hit = ruleClassify(payee, keywords);
+  if (!hit && payee.indexOf('*') >= 0) hit = ruleClassify(payee + ' ' + (t.item || ''), keywords);
   if (hit) {
     return {
       category: hit.category, catSource: 'rule', catConfidence: 0.9,

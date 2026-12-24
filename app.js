@@ -761,6 +761,7 @@ function renderQueue() {
           '<div class="tx-main">' +
           '<div class="tx-payee">' + esc(t.payee) + '</div>' +
           '<div class="tx-meta">' + t.date + ' ' + (t.time || '') + ' · ' + fmtMoney(t.amount) + '元 ' + sug + '</div>' +
+          (t.item && t.item !== t.payee ? '<div class="tx-meta">商品：' + esc(t.item) + '</div>' : '') +
           '</div>' +
           catSel('q-cat', t.catSource === 'heuristic' && t.category !== '其他' ? t.category : '') +
           '<button class="chip" data-act="save">保存</button>' +

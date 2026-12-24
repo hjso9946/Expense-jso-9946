@@ -547,8 +547,31 @@ function heuristicSuggest(t) {
   return null;
 }
 
+/** 账单自带分类（支付宝「交易分类」/微信「交易类型」）→ 我们的分类；认不出返回 null。
+ *  只信明确的品类词（餐饮美食→餐饮），模糊的（商业服务/充值缴费/商户消费）不认，留给关键词/启发式。 */
+const TYP_RULES = [
+  [/交通|出行|铁路|航空|打车|加油|停车/, '交通'],
+  [/餐饮|美食|外卖|食品/, '餐饮'],
+  [/百货|服饰|数码|电器|母婴|购物|商超/, '购物'],
+  [/家居|家装|住房|物业|生活服务/, '居家'],
+  [/文化|休闲|娱乐|游戏|影音|酒店|旅游/, '娱乐'],
+  [/教育|培训|图书/, '教育学习'],
+  [/医疗|健康|药店|医院/, '医疗健康'],
+  [/红包|转账|人情|亲友|礼物/, '人情往来'],
+  [/投资|理财|信用|借还/, '其他'],
+  [/微信红包/, '人情往来']
+];
+function typClassify(typ) {
+  const s = String(typ || '').trim();
+  if (!s || s === '其他') return null;
+  for (let i = 0; i < TYP_RULES.length; i++) {
+    if (TYP_RULES[i][0].test(s)) return TYP_RULES[i][1];
+  }
+  return null;
+}
+
 /**
- * 三层分类：memory → rule → heuristic。
+ * 三层分类：memory → rule → 账单自带分类 → heuristic。
  * mem: {payee: {category,...}}  keywords: [{kw,category,sub?}]
  * 返回 {category, catSource, catConfidence, reason}
  */
@@ -564,14 +587,19 @@ function classifyTx(t, keywords, mem) {
   if ((+t.amount || 0) >= 5000 && /转账|转入|转出/.test(blob)) {
     return { category: '其他', catSource: 'rule', catConfidence: 0.8, reason: '大额转账（>5000）默认归其他' };
   }
-  // Layer 1 关键词（打码收款方如 ****4 时商品说明一起参与匹配，靠商品补判断）
+  // Layer 1 关键词：先收款方，没命中再把商品/备注一起匹配（打码名 ****4 靠商品补判断）
   let hit = ruleClassify(payee, keywords);
-  if (!hit && payee.indexOf('*') >= 0) hit = ruleClassify(payee + ' ' + (t.item || ''), keywords);
+  if (!hit && (t.item || t.note)) hit = ruleClassify(payee + ' ' + (t.item || '') + ' ' + (t.note || ''), keywords);
   if (hit) {
     return {
       category: hit.category, catSource: 'rule', catConfidence: 0.9,
       reason: '关键词「' + hit.kw + '」' + (hit.sub ? '·' + hit.sub : '')
     };
+  }
+  // 账单自带分类（支付宝「交易分类」/微信「交易类型」里明确的品类词）
+  const tc = typClassify(t.typ);
+  if (tc) {
+    return { category: tc, catSource: 'rule', catConfidence: 0.85, reason: '账单自带分类「' + t.typ + '」' };
   }
   // Layer 3 启发式
   const h = heuristicSuggest(t);

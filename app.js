@@ -4532,9 +4532,31 @@ function repairMaskedPayees() {
   meta.maskPayeeFix = 1; saveMeta(meta);
 }
 
+/** 分类引擎升级后一次性重跑未确认行（记忆/手动的不动），meta.clsEngine 记版本 */
+function upgradeClassify() {
+  const meta = loadMeta();
+  if ((meta.clsEngine || 0) >= 2) return;
+  const rules = loadRules(), mem = loadMem();
+  const list = loadTx();
+  let n = 0;
+  list.forEach(t => {
+    if (t.catSource !== 'unclassified' && t.catSource !== 'heuristic') return;
+    const cls = classifyTx(t, rules.keywords, mem);
+    if (cls.catSource !== 'unclassified') {
+      t.category = cls.category; t.catSource = cls.catSource;
+      t.catConfidence = cls.catConfidence; t.reason = cls.reason;
+      t.updatedAt = Date.now();
+      n++;
+    }
+  });
+  if (n) saveTx(list);
+  meta.clsEngine = 2; saveMeta(meta);
+}
+
 (function boot() {
   gcDeletes();
   repairMaskedPayees();
+  upgradeClassify();
   mergeSeedRules();
   initTabs();
   initList();

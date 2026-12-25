@@ -264,15 +264,15 @@ function renderList() {
   let html = '';
   dates.forEach(d => {
     const items = groups[d];
-    const dayOut = items.filter(t => t.direction === 'out').reduce((s, t) => s + t.amount, 0);
-    const dayIn = items.filter(t => t.direction === 'in').reduce((s, t) => s + t.amount, 0);
+    const dayOut = items.filter(t => t.direction === 'out' && !t.excluded).reduce((s, t) => s + t.amount, 0);
+    const dayIn = items.filter(t => t.direction === 'in' && !t.excluded).reduce((s, t) => s + t.amount, 0);
     html += '<div class="day-head"><span>' + fmtDate(d) + '</span><span class="day-sum">支 ' + fmtMoney(dayOut) +
       (dayIn ? ' · 收 ' + fmtMoney(dayIn) : '') + '</span></div>';
     items.forEach(t => {
-      html += '<div class="tx-row" data-id="' + t.id + '">' +
+      html += '<div class="tx-row" data-id="' + t.id + '"' + (t.excluded ? ' style="opacity:.55"' : '') + '>' +
         '<div class="tx-main">' +
         '<div class="tx-payee">' + esc(t.payee) + (t.item && t.item !== t.payee ? '<span class="tx-item">' + esc(t.item) + '</span>' : '') + '</div>' +
-        '<div class="tx-meta">' + (t.time || '') + catChip(dispCat(t)) + srcBadge(t.source) + '</div>' +
+        '<div class="tx-meta">' + (t.excluded ? '<span class="cat-chip" style="color:var(--muted);border-color:var(--muted)">不计入</span>' : '') + (t.time || '') + catChip(dispCat(t)) + srcBadge(t.source) + '</div>' +
         '</div>' +
         '<div class="tx-amt ' + (t.direction === 'in' ? 'in' : '') + '">' + (t.direction === 'in' ? '+' : '-') + fmtMoney(t.amount) + '</div>' +
         '<button class="del" data-act="edit" title="编辑">✎</button>' +
@@ -297,7 +297,7 @@ function renderListSummary() {
   const ym = $('#listMonth').value || thisMonth();
   const cat = listFilterCat;
   const inScope = t => t.date.slice(0, 7) === ym && (!cat || dispCat(t) === cat);
-  const rows = loadTx().filter(inScope);
+  const rows = loadTx().filter(t => inScope(t) && !t.excluded);
   const out = rows.filter(t => t.direction === 'out');
   const inc = rows.filter(t => t.direction === 'in');
   const total = out.reduce((s, t) => s + t.amount, 0);
@@ -323,7 +323,7 @@ function renderListSummary() {
   const series = [];
   for (let k = 5; k >= 0; k--) {
     const m = monthShift(windowEnd, -k);
-    const mo = loadTx().filter(t => t.date.slice(0, 7) === m && t.direction === 'out' &&
+    const mo = loadTx().filter(t => t.date.slice(0, 7) === m && t.direction === 'out' && !t.excluded &&
       (!cat || dispCat(t) === cat)).reduce((s, t) => s + t.amount, 0);
     series.push({ label: m.slice(2), v: mo, m: m });
   }
@@ -411,6 +411,7 @@ function resetForm() {
   fillCatSelect($('#fCat'), '餐饮');
   $('#fNote').value = '';
   $('#fTrain').checked = true;
+  $('#fExclude').checked = false;
   $('#btnCancelEdit').hidden = true;
 }
 
@@ -430,6 +431,7 @@ function startEdit(id) {
   fillCatSelect($('#fCat'), t.category || '其他');
   $('#fNote').value = t.note || '';
   $('#fTrain').checked = true;
+  $('#fExclude').checked = !!t.excluded;
   $('#btnCancelEdit').hidden = false;
 }
 
@@ -457,6 +459,7 @@ function initForm() {
           amount: amount, payee: payee, item: $('#fItem').value.trim(),
           date: $('#fDate').value || todayISO(), time: $('#fTime').value || '',
           direction: formDir, category: cat, note: $('#fNote').value.trim(),
+          excluded: $('#fExclude').checked ? true : undefined,
           catSource: 'manual', updatedAt: now
         });
         if (cat !== oldCat && $('#fTrain').checked && trainOn()) trainPayee(payee, cat);
@@ -468,6 +471,7 @@ function initForm() {
         id: uid('m'), date: $('#fDate').value || todayISO(), time: $('#fTime').value || '',
         payee: payee, item: $('#fItem').value.trim(), amount: amount, direction: formDir,
         category: cat, catSource: 'manual', catConfidence: 1,
+        excluded: $('#fExclude').checked ? true : undefined,
         note: $('#fNote').value.trim(), source: 'manual', srcTxId: '',
         method: '', status: '', importBatch: '', createdAt: now, updatedAt: now
       };
@@ -863,7 +867,7 @@ $('#btnAcceptAll') && ($('#btnAcceptAll').onclick = () => {
 /* ---------- 统计 ---------- */
 let stSource = 'all'; // 来源筛选：all | wechat | alipay | manual | other
 function monthTx(ym) {
-  return loadTx().filter(t => t.date.slice(0, 7) === ym);
+  return loadTx().filter(t => t.date.slice(0, 7) === ym && !t.excluded); // 「该笔支出不计算在内」的行不进统计
 }
 function budgetFor(ym) {
   const b = loadBudget();
@@ -996,7 +1000,7 @@ function renderStats() {
     const d = new Date();
     d.setDate(d.getDate() - i);
     const ds = d.toISOString().slice(0, 10);
-    const dayOut = loadTx().filter(t => t.date === ds && t.direction === 'out' &&
+    const dayOut = loadTx().filter(t => t.date === ds && t.direction === 'out' && !t.excluded &&
       (stSource === 'all' || t.source === stSource)).reduce((s, t) => s + t.amount, 0);
     trend.push({ label: ds.slice(5), v: dayOut });
   }
@@ -1104,7 +1108,7 @@ function initStats() {
 /** 汇总某一年的账目：总额/月度/分类/商家/年度之最 */
 function yearStats(year) {
   const ys = String(year);
-  const tx = loadTx().filter(t => (t.date || '').slice(0, 4) === ys);
+  const tx = loadTx().filter(t => (t.date || '').slice(0, 4) === ys && !t.excluded);
   const out = tx.filter(t => t.direction === 'out');
   const inc = tx.filter(t => t.direction === 'in');
   const totalOut = out.reduce((s, t) => s + t.amount, 0);
@@ -1180,7 +1184,7 @@ function openYearReport(preferYear) {
   if (!_yearOv) {
     _yearOv = document.createElement('div');
     _yearOv.id = 'yearOv';
-    _yearOv.style.cssText = 'position:fixed;inset:0;z-index:200;background:var(--bg);overflow-y:auto;display:none';
+    _yearOv.style.cssText = 'position:fixed;inset:0;z-index:200;background:var(--bg);overflow-y:auto;display:none;padding-top:max(env(safe-area-inset-top,0px),48px)';
     document.body.appendChild(_yearOv);
   }
   renderYearReport(y, years);
@@ -2090,7 +2094,7 @@ function drawPie(canvas, slices, opts) {
   const css = `
 :root{--bg:#0f1419;--card:#1a222c;--text:#e7eef7;--muted:#8b9bb0;--ok:#3dd68c;--warn:#f5a524;--bad:#f07178;--line:#2a3542;--accent:#5b9dff;--accent2:#7c6cff}
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);padding:calc(14px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));-webkit-tap-highlight-color:transparent}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);padding:calc(14px + max(env(safe-area-inset-top), 48px)) calc(14px + env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));-webkit-tap-highlight-color:transparent}
 .wrap{max-width:520px;margin:0 auto}
 .datebar{display:flex;gap:8px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:12px}
 .datebar input{flex:1;background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px;font-size:14px;outline:none;min-width:0}
@@ -2136,7 +2140,7 @@ label{display:block;font-size:11px;color:var(--muted);margin:0 0 6px}
 .tabs{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:14px}
 .tabs button{border:0;background:rgba(255,255,255,.05);color:var(--muted);padding:11px 2px;border-radius:11px;font-size:11px;font-weight:600;cursor:pointer}
 .tabs button.on{background:rgba(91,157,255,.18);color:var(--accent)}
-.toast{position:fixed;left:50%;top:calc(56px + env(safe-area-inset-top, 0px));transform:translateX(-50%) translateY(-80px);background:#222c38;color:#fff;padding:12px 18px;border-radius:12px;font-size:14px;transition:transform .25s;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:90vw}
+.toast{position:fixed;left:50%;top:max(calc(56px + env(safe-area-inset-top, 0px)), 112px);transform:translateX(-50%) translateY(-80px);background:#222c38;color:#fff;padding:12px 18px;border-radius:12px;font-size:14px;transition:transform .25s;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.35);max-width:90vw}
 .toast.show{transform:translateX(-50%) translateY(0)}
 .del{color:var(--bad);background:none;border:0;font-size:16px;cursor:pointer;padding:4px 6px}
 .foot{text-align:center;color:var(--muted);font-size:11px;margin-top:18px;opacity:.75;line-height:1.7}
@@ -2232,6 +2236,7 @@ canvas{width:100%;height:200px;display:block}
     banner.querySelector('div').textContent = 'iPhone：Safari 分享 → 添加到主屏幕，当软件用';
     banner.querySelector('#pwaYes').textContent = '知道了';
     banner.style.display = 'flex';
+    clearTimeout(banner._t); banner._t = setTimeout(() => { banner.style.display = 'none'; }, 6000); // 横幅几秒自动收起
     banner.querySelector('#pwaYes').onclick = () => {
       localStorage.setItem('pwa_hint_dismissed', '1');
       banner.style.display = 'none';
@@ -2249,6 +2254,7 @@ canvas{width:100%;height:200px;display:block}
     banner.querySelector('div').textContent = '装到桌面，当软件用（可离线打开）';
     banner.querySelector('#pwaYes').textContent = '安装';
     banner.style.display = 'flex';
+    clearTimeout(banner._t); banner._t = setTimeout(() => { banner.style.display = 'none'; }, 6000); // 横幅几秒自动收起
     banner.querySelector('#pwaYes').onclick = async () => {
       if (deferred) {
         deferred.prompt();
@@ -2323,7 +2329,7 @@ function showRemindBanner(title, body) {
   if (b) b.remove();
   b = document.createElement('div');
   b.id = 'remBanner';
-  b.style.cssText = 'position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:12px;right:12px;z-index:9999;' +
+  b.style.cssText = 'position:fixed;top:max(calc(12px + env(safe-area-inset-top,0px)), 62px);left:12px;right:12px;z-index:9999;' +
     'background:#1b2430;border:1px solid #2c3a4d;border-radius:12px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.45);';
   const t1 = document.createElement('div');
   t1.style.cssText = 'font-weight:600';
@@ -2338,7 +2344,7 @@ function showRemindBanner(title, body) {
   btn.onclick = () => b.remove();
   b.appendChild(t1); b.appendChild(t2); b.appendChild(btn);
   document.body.appendChild(b);
-  b._t = setTimeout(() => { if (b.parentNode) b.remove(); }, 30000);
+  b._t = setTimeout(() => { if (b.parentNode) b.remove(); }, 4500); // 横幅只留几秒自动消失，不挡视线
 }
 
 /** 每日「记账提醒」：当天没记账才提醒，一天最多一次 */
@@ -4199,7 +4205,12 @@ function initGame() {
     const t = ev.target.closest ? ev.target.closest('.gm-info') : null;
     if (!t) return;
     const body = t.parentElement && t.parentElement.querySelector('.gm-info-body');
-    if (body) { body.classList.toggle('open'); t.classList.toggle('on', body.classList.contains('open')); }
+    if (body) {
+      const open = body.classList.toggle('open');
+      t.classList.toggle('on', open);
+      clearTimeout(body._t);
+      if (open) body._t = setTimeout(() => { body.classList.remove('open'); t.classList.remove('on'); }, 5000); // 规则弹层几秒自动收起，不挡视线
+    }
   });
   $('#gmArrival').value = gmNowInput();
   $('#gmFace').oninput = gmPreview;

@@ -1591,8 +1591,8 @@ function importBackup(text) {
     (d.game.entries || []).forEach(x => {
       if (!x || !x.id || g.entries.some(y => y.id === x.id)) return;
       const e2 = Object.assign({}, x); // 旧扁平备份补默认归属，别让流水进不了任何游戏
-      if (!e2.gameId && g.games[0]) e2.gameId = g.games[0].id;
-      if (!e2.accountId && g.games[0] && g.games[0].accounts && g.games[0].accounts[0]) {
+      if (!e2.cashflow && !e2.gameId && g.games[0]) e2.gameId = g.games[0].id;
+      if (!e2.cashflow && !e2.accountId && g.games[0] && g.games[0].accounts && g.games[0].accounts[0]) {
         e2.accountId = g.games[0].accounts[0].id;
         e2.accountName = e2.accountName || g.games[0].accounts[0].name;
       }
@@ -2650,6 +2650,8 @@ function gmInferFace(paid, rates) {
   }
   return { face: Math.round(paid * 100) / 100, rate: 1, check: true };
 }
+/** 预存常用折扣档（反推到手面值用）：如实付 1.89 → 0.945 → 到账 2 Q币 */
+const GM_DEP_TIERS = [0.98, 0.96, 0.95, 0.945, 0.93, 0.925, 0.92, 0.9, 0.85];
 
 /** 钱包状态：按日期 FIFO 重放预存与钱包类充值（余额动态、可为负；流水成本以记账快照为准） */
 function gmWalletState(entries) {
@@ -2729,11 +2731,20 @@ function gmScanDeposits() {
     // v10：单号/指纹/日期+金额任一已入账就不再建（统一导入路由器、待归档归档过的别重复识别）
     const probe = { date: tx.date || todayISO(), wallet: wallet, paid: paid, billPaid: paid, no: String(tx.srcTxId || ''), fp: 'dep|' + (tx.date || todayISO()) + '|' + wallet + '|' + paid };
     if (gmBillDupHit(keys, probe, cnts)) return;
-    const inf = gmInferFace(paid, rates);
+    // 到手面值：先从商品/备注文字认（Q币*2 / 2Q币 / 2个Q币 / 苹果卡10），认不出按常用折扣档反推（实付 1.89 → 到账 2 Q币），猜的标待核对
+    const txt = (tx.payee || '') + ' ' + (tx.item || '');
+    const qm = txt.match(/q\s*币\s*[×x*]\s*(\d+(?:\.\d+)?)/i)
+      || txt.match(/q\s*币.{0,6}?(\d+)\s*个/i)
+      || txt.match(/(\d+(?:\.\d+)?)\s*(?:个\s*)?q\s*币/i);
+    const cardM = wallet === 'apple' ? txt.match(/(?:苹果卡|充值卡)\s*(\d+(?:\.\d+)?)/i) : null;
+    let face, check;
+    if (qm) { face = Math.round(parseFloat(qm[1]) * 100) / 100; check = false; }
+    else if (cardM) { const n = parseFloat(cardM[1]); face = Math.round((n >= 10000 ? n / 100 : n) * 100) / 100; check = false; }
+    else { face = gmInferFace(paid, GM_DEP_TIERS).face; check = true; }
     g.entries.push({
       id: uid('dep'), kind: 'deposit', wallet: wallet,
-      face: inf.face, paid: paid, rate: Math.round((paid / inf.face) * 10000) / 10000,
-      check: inf.check, note: (tx.payee || '').slice(0, 20),
+      face: face, paid: paid, rate: face > 0 ? Math.round((paid / face) * 10000) / 10000 : 1,
+      check: check, note: (tx.payee || '').slice(0, 20),
       date: tx.date || todayISO(), srcTxId: key, billNo: String(tx.srcTxId || ''), createdAt: Date.now()
     });
     added++;
@@ -2946,8 +2957,10 @@ function gmParseBillRows(doc) {
       if (wallet === 'apple' && kind === 'charge') paid = null; // IAP 金额未知，提交时按批次 FIFO 反推
       else { out.push({ i: i, skip: '金额栏空，无法入账', date: date, time: time, product: product, source: src, amount: amtRaw, dir: dir }); return; }
     }
-    if (dep && !(face > 0)) { // 面值认不出的预存按 1:1 记，待核对
-      face = Math.round((paid || 0) * 100) / 100; check = true;
+    if (dep && !(face > 0)) { // 面值认不出的预存：按折扣档反推（实付 1.89 → 猜到账 2 Q币，待核对），反推不出按 1:1 记
+      face = gmInferFace(paid || 0, GM_DEP_TIERS).face;
+      if (!(face > 0)) face = Math.round((paid || 0) * 100) / 100;
+      check = true;
     } else if (kind === 'charge' && !(face > 0) && paid != null && paid > 0) {
       // 商品名里没有面值/原价（App Store 328、皮肤代送这类）：按实付 1:1 记，待核对（填了原价折扣才计）
       face = paid; check = true;
@@ -3083,6 +3096,7 @@ function gmBillPreviewRender() {
     const pick = ((((doc.rows || [])[r.i] || {}).pick) || {});
     const ks = kindSel(r);
     if (r.kind === 'deposit') return '<div class="gm-sub">' + ks + '</div>';
+    if (r.kind === 'sell') return '<div class="gm-sub">' + ks + ' · 回血只算现金流，不用选游戏/账号</div>';
     const gm0 = gms.find(x => x.id === pick.gameId) || gms.find(x => x.name === r.gameName) || gms.find(x => x.id === g.selectedGame) || gms[0] || { id: '', accounts: [] };
     const accts = gm0.accounts || [];
     const aid = pick.acctId || (accts[0] || {}).id || '';
@@ -3094,7 +3108,7 @@ function gmBillPreviewRender() {
   const faceCell = (r) => {
     if (r.kind === 'sell') return '回血 ' + (r.paid == null ? '—' : fmtMoney(r.paid));
     const rate = r.face > 0 && r.paid > 0 && r.kind === 'charge' ? ' <b>≈' + (Math.round((r.paid / r.face) * 1000) / 10) + ' 折</b>' : '';
-    return '原价/面值 <input type="number" class="gm-bill-face" data-i="' + r.i + '" step="0.01" value="' + (r.face > 0 ? r.face : '') + '" placeholder="原价" style="width:64px;padding:4px;font-size:12px" title="到手标价（皮肤原价 / 点券面值）。填了，实付÷原价的折扣才计进总折扣"/>' + rate;
+    return '原价/面值 <input type="number" class="gm-bill-face" data-i="' + r.i + '" step="0.01" value="' + (r.face > 0 ? r.face : '') + '" placeholder="' + (r.kind === 'deposit' ? '到账面值' : '原价') + '" style="width:64px;padding:4px;font-size:12px" title="' + (r.kind === 'deposit' ? '预存有折扣：实付 1.89 → 填 2（到账 Q币/元）' : '到手标价（皮肤原价 / 点券面值）。填了，实付÷原价的折扣才计进总折扣') + '"/>' + rate;
   };
   const willIn = (r) => r.dup ? r.__ck === true : (r.skip ? false : r.__ck !== false);
   const skipRows = [], mainRows = [];
@@ -3123,7 +3137,7 @@ function gmBillPreviewRender() {
   '<div class="chart-note" id="gmBillSum">将记入：预存 ' + depN + ' 笔 · 充值 ' + chgN + ' 笔' + (sellN ? ' · 回血 ' + sellN + ' 笔' : '') + (dupN ? ' · 疑似重复 ' + dupN + ' 笔（默认不勾）' : '') + (skipRows.length ? ' · 跳过 ' + skipRows.length + ' 笔（可勾回）' : '') + '</div>' +
   '<div class="grid g2" style="margin-top:8px"><button class="btn" id="gmBillCommit">记入这 ' + willN + ' 笔</button>' +
   '<button class="btn ghost" id="gmBillCancel">先不记</button></div>' +
-  '<div class="chart-note">自动划分规则<button class="gm-info" type="button">i</button><div class="gm-info-body"><b>自动分渠道，归档你定</b>——网页自动认渠道（预存 / 充值 / 回血）和资金（Q币支付→扣 Q币 余额；App Store 实际充值→预存先扣，不够走现金 1:1；微信 / 余额→现金直充），<b>每行的「类型 / 游戏 / 账号」都可以改</b>：同一笔充值不一定是同一个游戏同一个账号，人工核对归档。<b>原价/面值</b>——填到手标价（皮肤原价 138.8、实付 110 → 79.3 折），实付÷原价的折扣自动并进总折扣；不填按 1:1 记（待核对）。<b>跳过行</b>——账单看不出游戏的（闲鱼转账 / 微信转账收入）默认跳过，下面折叠里搜关键词勾回，勾选后按「收入→回血、支出→充值」入账，可再改。</div></div>';
+  '<div class="chart-note">自动划分规则<button class="gm-info" type="button">i</button><div class="gm-info-body"><b>自动分渠道，归档你定</b>——网页自动认渠道（预存 / 充值 / 回血）和资金（Q币支付→扣 Q币 余额；App Store 实际充值→预存先扣，不够走现金 1:1；微信 / 余额→现金直充），<b>每行的「类型 / 游戏 / 账号」都可以改</b>（<b>回血</b>只算现金流，不用选游戏/账号）：同一笔充值不一定是同一个游戏同一个账号，人工核对归档。<b>原价/面值</b>——填到手标价（皮肤原价 138.8、实付 110 → 79.3 折），实付÷原价的折扣自动并进总折扣；不填按 1:1 记（待核对）。<b>跳过行</b>——账单看不出游戏的（闲鱼转账 / 微信转账收入）默认跳过，下面折叠里搜关键词勾回，勾选后按「收入→回血、支出→充值」入账，可再改。</div></div>';
   const faceEditsNow = () => gmBillFaceEdits(loadLS(LS_BILL, null) || doc);
   const estUpdate = () => {
     const est = gmBillEstimate(an, faceEditsNow());
@@ -3219,13 +3233,11 @@ function gmBillStage(g, pick, faceEdits) {
     g.entries.push(entry);
     added.push({ i: r.i, entry: entry });
   });
-  // 卖号/卖道具回血（真实导出「收入」行）→ trade sell，和手记卖号同口径；归属游戏/账号人工选（没选按当前游戏）
+  // 回血/卖号（真实导出「收入」行）→ 只算现金流（用户口径 2026-12-25）：不归属游戏/账号，进全局总投入的回血
   queue.filter(r => r.kind === 'sell').slice().sort(byTime).forEach(r => {
-    const sg = (r.pickGameId && g.games.find(x => x.id === r.pickGameId)) || g.games.find(x => x.name === r.gameName) || gmCurGame(g);
-    const sa = (r.pickAcctId && (sg.accounts || []).find(a => a.id === r.pickAcctId)) || gmRecordAcct(sg);
     const entry = {
       id: uid('gt'), kind: 'trade', tradeType: 'sell', amount: r.paid == null ? 0 : r.paid,
-      gameId: sg ? sg.id : '', accountId: sa ? sa.id : '', accountName: sa ? sa.name : '',
+      gameId: '', accountId: '', accountName: '', cashflow: true,
       note: (r.product || '').slice(0, 24), date: r.date,
       billPaid: r.billPaid, billNo: r.no || '', srcTxId: 'bill:' + r.fp, createdAt: ts(r)
     };
@@ -3764,6 +3776,21 @@ function renderGame() {
       }
     });
 
+    // 回血流水（现金流口径）：不归属游戏的回血/卖号，只进全局总投入的回血，可删
+    const recs = g.entries.filter(e => e.cashflow).slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const recBox = document.getElementById('gmRecoverList');
+    if (recBox) {
+      recBox.innerHTML = recs.length ? recs.map(e =>
+        '<div class="gm-row"><div class="gm-main"><div>回血' + (e.note ? ' · ' + esc(e.note) : '') + '</div><div class="gm-sub">' + esc(e.date || '') + ' · 现金流（不归属游戏）</div></div>' +
+        '<div class="gm-amt">' + fmtMoney(e.amount || 0) + '</div><button class="del" data-rec="' + e.id + '">×</button></div>').join('')
+        : '<div class="empty">暂无（回血只算现金流，不用选游戏和账号）</div>';
+      $all('#gmRecoverList button.del').forEach(b => b.onclick = () => {
+        const gg = loadGame();
+        gg.entries = gg.entries.filter(x => x.id !== b.dataset.rec);
+        saveGame(gg); renderGame(); toast('已删除');
+      });
+    }
+
     // 待归档（用户口径：每笔游戏消费都先未归档，猜好的默认值已选好，点 ✓ 归档才入账）
     // 渲染加保护：这里任何出错都不许挡住游戏卡片（用户反馈过游戏列表看起来被删了）
     try {
@@ -3775,7 +3802,7 @@ function renderGame() {
           pendBox.hidden = false;
           const gms = g.games || [];
           const curGm = g.selectedGame;
-          pendBox.innerHTML = '<h2>待归档 ' + pend.length + ' 笔<button class="gm-info" type="button">i</button><div class="gm-info-body">账单里的游戏消费/疑似游戏行全部先放这（<b>不自动入账</b>），类型/游戏/账号/原价都帮你猜好默认值，点「✓ 归档」才进游戏账本；不是游戏的点「忽略」（下次导入不再出现）。</div></h2>' +
+          pendBox.innerHTML = '<h2>待归档 ' + pend.length + ' 笔<button class="gm-info" type="button">i</button><div class="gm-info-body">账单里的游戏消费/疑似游戏行全部先放这（<b>不自动入账</b>），类型/游戏/账号/原价都帮你猜好默认值（回血只算现金流，不用选游戏/账号），点「✓ 归档」才进游戏账本；不是游戏的点「忽略」（下次导入不再出现）。</div></h2>' +
             '<input type="search" id="gmPendFilter" placeholder="搜关键词过滤（如 闲鱼 / 代打）" style="width:100%;box-sizing:border-box;padding:6px;margin:6px 0;font-size:12px"/>' +
             '<div id="gmPendList"></div>';
           const opt = (v, t, sel) => '<option value="' + v + '"' + (sel ? ' selected' : '') + '>' + t + '</option>';
@@ -3795,7 +3822,7 @@ function renderGame() {
             const list = pend.filter(p => !q || ((p.product || '') + ' ' + (p.cp || '') + ' ' + (p.why || '')).toLowerCase().indexOf(String(q).toLowerCase()) >= 0);
             $('#gmPendList').innerHTML = list.map(p =>
               '<div class="gm-row" data-pend="' + p.id + '"><div class="gm-main"><div>' + esc(p.product || '（空行）') + (p.cp ? ' · ' + esc(p.cp) : '') + ' · <span style="opacity:.7">' + esc(p.why) + '</span></div>' +
-              '<div class="gm-sub">日期：' + esc(p.dt || '—') + ' · 原价/面值：<input type="number" class="gm-pend-face" data-id="' + p.id + '" step="0.01" value="' + (p.sug && p.sug.face > 0 ? p.sug.face : '') + '" placeholder="可留空" style="width:64px;padding:3px;font-size:12px"/></div>' +
+              '<div class="gm-sub">日期：' + esc(p.dt || '—') + ' · 原价/面值：<input type="number" class="gm-pend-face" data-id="' + p.id + '" step="0.01" value="' + (p.sug && p.sug.face > 0 ? p.sug.face : '') + '" placeholder="原价/到账" title="到手标价/面值；预存=到账（实付 1.89 → 填 2），有折扣" style="width:64px;padding:3px;font-size:12px"/></div>' +
               '<div class="gm-sub">' +
               '<select class="gm-pend-kind" data-id="' + p.id + '">' +
               kindOpts(defKv(p)) + '</select>' +
@@ -3814,8 +3841,17 @@ function renderGame() {
               sel.onchange = fill;
             });
             // 类型下拉「＋ 新建选项…」：起名当场加进所有行的下拉并选上（按现金充值入账）
+            const pendKindToggle = (sel) => {
+              const row = sel.closest('[data-pend]');
+              const hide = sel.value === 'sell' || sel.value.indexOf('deposit:') === 0;
+              const gsel = row.querySelector('.gm-pend-game'), asel = row.querySelector('.gm-pend-acct');
+              if (gsel) gsel.style.display = hide ? 'none' : '';
+              if (asel) asel.style.display = hide ? 'none' : '';
+            };
             $all('#gmPendList .gm-pend-kind').forEach(sel => {
+              pendKindToggle(sel);
               sel.onchange = () => {
+                pendKindToggle(sel);
                 if (sel.value !== '__add__') return;
                 const name = (window.prompt('新选项名称（如：代送 / 陪玩 / 代打）') || '').trim();
                 if (!name) { sel.value = 'charge:cash'; return; }

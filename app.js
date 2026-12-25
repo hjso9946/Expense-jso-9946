@@ -188,7 +188,14 @@ function initTabs() {
 }
 function switchTab(name) {
   const btn = $('#tabs button[data-t="' + name + '"]');
-  if (btn) btn.click();
+  if (btn) { btn.click(); return; }
+  // 无底栏按钮的页（导入 / 待分类）：直接切面板，底栏高亮归「明细」
+  $all('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === 'list'));
+  $all('.tab-pane').forEach(p => { p.hidden = true; });
+  const pane = $('#tab-' + name);
+  if (pane) pane.hidden = false;
+  if (name === 'queue') renderQueue();
+  if (name === 'import') refreshUndoBtn();
 }
 
 /* ---------- 明细列表 ---------- */
@@ -198,8 +205,50 @@ function initList() {
   $('#btnThisMonth').onclick = () => { $('#listMonth').value = thisMonth(); renderList(); };
   $('#listMonth').onchange = renderList;
   $('#listSearch').oninput = renderList;
+  if ($('#listPrev')) $('#listPrev').onclick = () => { $('#listMonth').value = monthShift($('#listMonth').value || thisMonth(), -1); renderList(); };
+  if ($('#listNext')) $('#listNext').onclick = () => { $('#listMonth').value = monthShift($('#listMonth').value || thisMonth(), 1); renderList(); };
 
   renderListCatChips();
+}
+
+/** 待分类角标（明细顶部入口 chip） */
+function updateQueueBadge() {
+  const el = $('#qBadge');
+  if (!el) return;
+  const n = queueTx().length;
+  el.textContent = n;
+  el.style.display = n ? '' : 'none';
+}
+
+/** 常用收款方快捷填充（记一笔页，按最近使用取前 5） */
+let quickPayeeList = [];
+function renderQuickPayees() {
+  const host = $('#quickPayees');
+  if (!host) return;
+  const mem = loadMem();
+  const txs = loadTx().slice().sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')));
+  const seen = {};
+  quickPayeeList = [];
+  for (const t of txs) {
+    const p = t.payee;
+    if (!p || seen[p]) continue;
+    seen[p] = 1;
+    const m = mem[normalizePayee(p)];
+    quickPayeeList.push({ p: p, cat: (m && m.category) || t.category || '其他' });
+    if (quickPayeeList.length >= 5) break;
+  }
+  host.innerHTML = quickPayeeList.length
+    ? quickPayeeList.map((x, i) => '<button type="button" class="chip" data-i="' + i + '">⚡ ' + esc(x.p) + '</button>').join('')
+    : '<span class="chart-note">常在这记的收款方会出现在这里，点一下快速填</span>';
+  host.onclick = (e) => {
+    const b = e.target.closest('button[data-i]');
+    if (!b) return;
+    const x = quickPayeeList[+b.dataset.i];
+    if (!x) return;
+    $('#fPayee').value = x.p;
+    fillCatSelect($('#fCat'), allCategories().indexOf(x.cat) >= 0 ? x.cat : '其他');
+    $('#fAmount').focus();
+  };
 }
 
 function renderListCatChips() {
@@ -208,7 +257,7 @@ function renderListCatChips() {
   const mk = (label, val) => {
     const b = document.createElement('button');
     b.className = 'chip' + (val === listFilterCat ? ' on' : '');
-    b.textContent = label;
+    b.textContent = (val ? catIcon(val) + ' ' : '') + label;
     b.onclick = () => { listFilterCat = val; renderListCatChips(); renderList(); };
     chipHost.appendChild(b);
   };
@@ -244,13 +293,18 @@ function filteredTx() {
   }).sort(txSortDesc);
 }
 
+/* 分类 emoji 图标（市面记账 App 一眼认出分类） */
+const CAT_ICONS = { '餐饮': '🍜', '交通': '🚇', '购物': '🛍️', '居家': '🏠', '通讯': '📱', '娱乐': '🎮', '医疗健康': '💊', '教育学习': '📚', '人情往来': '🧧', '其他': '📦', '待分类': '❓' };
+function catIcon(cat) { return CAT_ICONS[cat] || '🏷️'; }
+
 function catChip(cat) {
   const color = catColor(cat);
-  return '<span class="cat-chip" style="color:' + color + ';border-color:' + color + '55;background:' + color + '1c">' + cat + '</span>';
+  return '<span class="cat-chip" style="color:' + color + ';border-color:' + color + '55;background:' + color + '1c">' + catIcon(cat) + ' ' + cat + '</span>';
 }
 
 function renderList() {
   renderListSummary();
+  updateQueueBadge();
   const list = filteredTx();
   const host = $('#listBody');
   if (!list.length) {
@@ -282,13 +336,15 @@ function renderList() {
   });
   host.innerHTML = html;
   host.onclick = (e) => {
+    const row = e.target.closest('.tx-row');
+    if (!row || !row.dataset.id) return;
     const btn = e.target.closest('button[data-act]');
-    if (!btn) return;
-    const row = btn.closest('.tx-row');
-    const id = row && row.dataset.id;
-    if (!id) return;
-    if (btn.dataset.act === 'edit') startEdit(id);
-    if (btn.dataset.act === 'del') deleteTx(id);
+    if (btn) {
+      if (btn.dataset.act === 'edit') startEdit(row.dataset.id);
+      if (btn.dataset.act === 'del') deleteTx(row.dataset.id);
+      return;
+    }
+    startEdit(row.dataset.id); // 整行点一下 = 编辑（市面 App 惯例）
   };
 }
 
@@ -413,6 +469,7 @@ function resetForm() {
   $('#fTrain').checked = true;
   $('#fExclude').checked = false;
   $('#btnCancelEdit').hidden = true;
+  renderQuickPayees();
 }
 
 function startEdit(id) {
@@ -444,13 +501,14 @@ function initForm() {
     $all('#dirSeg button').forEach(x => x.classList.toggle('on', x === b));
   });
   $('#btnCancelEdit').onclick = () => { resetForm(); switchTab('list'); };
-  $('#btnSave').onclick = () => {
+  function doSave(stay) {
     const amount = parseFloat($('#fAmount').value);
     if (!(amount > 0)) { toast('请填金额'); return; }
     const payee = $('#fPayee').value.trim() || '未知收款方';
     const cat = $('#fCat').value;
     const now = Date.now();
-    if (editingId) {
+    const wasEdit = !!editingId;
+    if (wasEdit) {
       const list = loadTx();
       const i = list.findIndex(x => x.id === editingId);
       if (i >= 0) {
@@ -477,11 +535,13 @@ function initForm() {
       };
       saveTx(loadTx().concat([t]));
       if ($('#fTrain').checked && trainOn()) trainPayee(payee, cat);
-      toast('已记一笔');
+      toast(stay ? '已记一笔，继续～' : '已记一笔');
     }
     resetForm();
-    switchTab('list');
-  };
+    if (!stay || wasEdit) switchTab('list'); // 保存并继续记：留在表单连着记（编辑保存仍回明细）
+  }
+  $('#btnSave').onclick = () => doSave(false);
+  if ($('#btnSaveMore')) $('#btnSaveMore').onclick = () => doSave(true);
 }
 
 /* ---------- 导入 ---------- */
@@ -735,6 +795,7 @@ function queueTx() {
 function renderQueue() {
   const list = queueTx();
   $('#qCount').textContent = list.length;
+  updateQueueBadge();
   const host = $('#queueBody');
   if (!list.length) {
     host.innerHTML = '<div class="empty">没有待分类的记录，太棒了 🎉</div>';
@@ -987,7 +1048,7 @@ function renderStats() {
   $('#catBreak').innerHTML = cats.length ? cats.map(c => {
     const pct = total ? byCat[c] / total * 100 : 0;
     const color = catColor(c);
-    return '<div class="cb-row">' +
+    return '<div class="cb-row" data-cat="' + esc(c) + '" style="cursor:pointer">' +
       '<div class="cb-label">' + catChip(c) + '</div>' +
       '<div class="cb-bar"><div class="cb-in" style="width:' + pct.toFixed(1) + '%;background:' + color + '"></div></div>' +
       '<div class="cb-val">' + fmtMoney(byCat[c]) + ' · ' + Math.round(pct) + '% · ' + cntCat[c] + '笔</div>' +
@@ -1096,6 +1157,17 @@ function initStats() {
   $('#stPrev').onclick = () => { $('#stMonth').value = monthShift($('#stMonth').value, -1); renderStats(); };
   $('#stNext').onclick = () => { $('#stMonth').value = monthShift($('#stMonth').value, 1); renderStats(); };
   $('#stMonth').onchange = renderStats;
+  // 分类占比行点击 → 跳明细按该分类筛选（下钻）
+  const cbHost = $('#catBreak');
+  if (cbHost) cbHost.addEventListener('click', (e) => {
+    const row = e.target.closest('[data-cat]');
+    if (!row) return;
+    listFilterCat = row.dataset.cat;
+    $('#listMonth').value = $('#stMonth').value || thisMonth();
+    switchTab('list');
+    renderListCatChips();
+    renderList();
+  });
   $('#btnYear').onclick = () => openYearReport();
   $('#btnFin').onclick = () => {
     const card = $('#finCard');
@@ -1456,6 +1528,20 @@ function initSettings() {
     renderQueue();
   };
   $('#btnExport').onclick = exportBackup;
+  if ($('#btnExportCsv')) $('#btnExportCsv').onclick = exportCsv;
+  /* 外观：跟随系统 / 浅色 / 深色 */
+  const themeSeg = $('#themeSeg');
+  if (themeSeg) {
+    const cur = loadLS('exp_theme_v1', 'auto');
+    $all('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === cur));
+    themeSeg.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-v]');
+      if (!b) return;
+      $all('#themeSeg button').forEach(x => x.classList.toggle('on', x === b));
+      saveLS('exp_theme_v1', b.dataset.v);
+      applyTheme(b.dataset.v);
+    });
+  }
   $('#btnImportBackup').onclick = () => $('#backupInput').click();
   $('#backupInput').onchange = (e) => {
     const f = e.target.files[0];
@@ -1527,6 +1613,36 @@ function exportBackup() {
     }
   }, '记账备份-' + todayISO().replace(/-/g, '') + '.json');
   toast('备份已导出');
+}
+
+/** 导出 CSV（Excel / 表格可直接打开，带 BOM） */
+function exportCsv() {
+  const rows = loadTx().slice().sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+  const q = s => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
+  const head = ['日期', '时间', '方向', '收款方', '商品/用途', '金额', '分类', '备注', '来源', '不计入'];
+  const lines = [head.map(q).join(',')];
+  rows.forEach(t => lines.push([
+    t.date, t.time || '', t.direction === 'in' ? '收入' : '支出',
+    t.payee, t.item || '', t.amount, dispCat(t), t.note || '', t.source || '', t.excluded ? '是' : ''
+  ].map(q).join(',')));
+  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '记账明细-' + todayISO().replace(/-/g, '') + '.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('CSV 已导出');
+}
+
+/** 外观：auto 跟随系统 / light / dark */
+function applyTheme(mode) {
+  let m = mode || 'auto';
+  if (m === 'auto') {
+    m = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+  }
+  document.documentElement.setAttribute('data-theme', m);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', m === 'light' ? '#f2f4f8' : '#0f1419');
 }
 
 /** 合并删除墓碑：同一 key 取较新的删除时间（删除不会被同步/导入复活） */
@@ -2206,6 +2322,37 @@ canvas{width:100%;height:200px;display:block}
 .gm-amt{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
 .gm-amt.in{color:var(--ok)}
 .opt-row{display:flex;align-items:center;gap:8px;padding:8px 2px;border-top:1px solid var(--line);font-size:12px}
+/* ===== 市场级 UX 层（底部导航 / 浅色主题 / 触达）：覆盖在上面，不动旧规则 ===== */
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:60;grid-template-columns:repeat(5,1fr);gap:0;margin:0;padding:6px 2px calc(6px + env(safe-area-inset-bottom));background:rgba(15,20,25,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line)}
+.tabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:transparent;border-radius:12px;padding:5px 2px;font-size:10px;font-weight:600;min-height:50px}
+.tabs .tab-ic{font-size:19px;line-height:1}
+.tabs button.on{background:transparent;color:var(--accent)}
+.tabs button.mid .tab-ic{display:flex;align-items:center;justify-content:center;width:42px;height:42px;margin-top:-18px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;font-size:24px;font-weight:700;box-shadow:0 6px 16px rgba(91,157,255,.4)}
+body{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
+.card{border-radius:18px}
+.btn{border-radius:14px}
+.chip{min-height:36px;display:inline-flex;align-items:center}
+.tx-row{cursor:pointer;border-radius:12px;transition:background .15s}
+.tx-row:active{background:rgba(127,127,127,.10)}
+.q-badge{display:inline-block;min-width:18px;padding:1px 6px;border-radius:999px;background:rgba(240,113,120,.22);color:var(--bad);font-size:10px;font-weight:700;margin-left:2px}
+.cb-label{width:100px}
+#quickPayees .chip{border-color:rgba(245,165,36,.35);background:rgba(245,165,36,.12);color:var(--warn)}
+/* 浅色主题（跟随系统 / 设置里可切） */
+:root[data-theme=light]{--bg:#f2f4f8;--card:#ffffff;--text:#1c2430;--muted:#667085;--line:#e3e8ef;--ok:#0ca678;--warn:#e8930c;--bad:#e03131;--accent:#3b7ddd;--accent2:#6a5bff}
+:root[data-theme=light] input[type=text],:root[data-theme=light] input[type=number],:root[data-theme=light] input[type=date],:root[data-theme=light] input[type=time],:root[data-theme=light] input[type=month],:root[data-theme=light] input[type=datetime-local],:root[data-theme=light] select,:root[data-theme=light] .btn.ghost,:root[data-theme=light] .seg{background:rgba(20,30,50,.05)}
+:root[data-theme=light] .chip{background:rgba(59,125,221,.10);border-color:rgba(59,125,221,.28);color:var(--accent)}
+:root[data-theme=light] .chip.on{background:rgba(59,125,221,.28);color:#fff}
+:root[data-theme=light] .seg button.on{background:rgba(59,125,221,.16);color:var(--accent)}
+:root[data-theme=light] .datebar input,:root[data-theme=light] .datebar button{background:rgba(20,30,50,.05)}
+:root[data-theme=light] .tabs{background:rgba(255,255,255,.95)}
+:root[data-theme=light] .prog,:root[data-theme=light] .cb-bar,:root[data-theme=light] .fin-bar{background:rgba(20,30,50,.08)}
+:root[data-theme=light] .drop{background:rgba(20,30,50,.02)}
+:root[data-theme=light] .drop.over{background:rgba(59,125,221,.08)}
+:root[data-theme=light] .gm-info-body{background:rgba(20,30,50,.04);border-left-color:rgba(20,30,50,.2)}
+:root[data-theme=light] .fin-tip{background:rgba(59,125,221,.07);border-color:rgba(59,125,221,.16)}
+:root[data-theme=light] .fin-tip b{color:var(--accent)}
+:root[data-theme=light] .toast{background:#1c2430}
+:root[data-theme=light] #quickPayees .chip{background:rgba(232,147,12,.12);border-color:rgba(232,147,12,.30);color:var(--warn)}
 `;
   const st = document.createElement('style');
   st.textContent = css;
@@ -2223,7 +2370,7 @@ canvas{width:100%;height:200px;display:block}
   let deferred = null;
   const banner = document.createElement('div');
   banner.id = 'pwaInstall';
-  banner.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:98;display:none;gap:10px;align-items:center;background:#222c38;border:1px solid #2a3542;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.4)';
+  banner.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:98;display:none;gap:10px;align-items:center;background:#222c38;border:1px solid #2a3542;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.4)';
   banner.innerHTML = '<div style="flex:1;font-size:13px;color:#e6edf3">装到桌面，当软件用</div>' +
     '<button id="pwaYes" style="border:0;background:#5b9dff;color:#fff;border-radius:10px;padding:9px 14px;font-size:13px;cursor:pointer">安装</button>' +
     '<button id="pwaNo" style="border:0;background:transparent;color:#8b9bb0;padding:9px 10px;font-size:13px;cursor:pointer">不用</button>';
@@ -4613,6 +4760,8 @@ function upgradeClassify() {
   initSettings();
   initReminders();
   initGame();
+  applyTheme(loadLS('exp_theme_v1', 'auto'));
+  $all('[data-go]').forEach(el => el.addEventListener('click', () => switchTab(el.dataset.go)));
   renderList();
   startSyncLoop(); // 仅在开启同步时才连网（默认关闭 = 零外网请求）
 })();

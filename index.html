@@ -16,20 +16,16 @@
 <body>
 <div class="wrap">
 
-  <div class="tabs" id="tabs">
-    <button data-t="list" class="on">明细</button>
-    <button data-t="add">记一笔</button>
-    <button data-t="import">导入</button>
-    <button data-t="queue">待分类</button>
-    <button data-t="stats">统计</button>
-    <button data-t="game">游戏</button>
-    <button data-t="set">设置</button>
-  </div>
-
   <!-- ============ 明细 ============ -->
   <div class="card tab-pane" id="tab-list">
+    <div class="chips" id="listActions" style="margin-bottom:10px">
+      <button class="chip" data-go="import">📥 导入账单</button>
+      <button class="chip" data-go="queue">🗂 待分类 <span class="q-badge" id="qBadge">0</span></button>
+    </div>
     <div class="datebar">
+      <button id="listPrev" title="上个月">◀</button>
       <input type="month" id="listMonth"/>
+      <button id="listNext" title="下个月">▶</button>
       <button id="btnThisMonth">本月</button>
     </div>
     <div class="field">
@@ -50,13 +46,14 @@
   <!-- ============ 记一笔（也用于编辑） ============ -->
   <div class="card tab-pane" id="tab-add" hidden>
     <h2 id="formTitle">记一笔</h2>
+    <div class="chips" id="quickPayees" style="margin:0 0 10px"></div>
     <div class="seg" id="dirSeg">
       <button data-v="out" class="on">支出</button>
       <button data-v="in">收入</button>
     </div>
     <div class="field" style="margin-top:12px">
       <label>金额（元）</label>
-      <input type="number" id="fAmount" step="0.01" placeholder="0.00"/>
+      <input type="number" id="fAmount" step="0.01" inputmode="decimal" placeholder="0.00"/>
     </div>
     <div class="field">
       <label>收款方 / 商家</label>
@@ -81,6 +78,7 @@
     <label class="train-row"><input type="checkbox" id="fTrain" checked/> 记住此收款方的分类（下次自动归类）</label>
     <label class="train-row" style="margin:12px 0 0"><input type="checkbox" id="fExclude"/> 该笔支出不计算在内（不计入合计/统计）</label>
     <button class="btn" id="btnSave" style="margin-top:12px">保存</button>
+    <button class="btn ghost" id="btnSaveMore" style="margin-top:8px">保存并继续记</button>
     <button class="btn ghost" id="btnCancelEdit" style="margin-top:8px" hidden>取消编辑</button>
   </div>
 
@@ -423,9 +421,23 @@
     <label class="train-row"><input type="checkbox" id="setTrain" checked/> 纠正分类时自动记住收款方</label>
     <button class="btn ghost" id="btnReclassify" style="margin-top:10px">重新分类（用最新规则重跑未分类记录）</button>
 
+    <h2 style="margin-top:18px">外观</h2>
+    <div class="seg" id="themeSeg" style="grid-template-columns:repeat(3,1fr)">
+      <button data-v="auto" class="on">跟随系统</button>
+      <button data-v="light">浅色</button>
+      <button data-v="dark">深色</button>
+    </div>
+
+    <h2 style="margin-top:18px">快捷入口</h2>
+    <div class="grid g2">
+      <button class="btn ghost" data-go="import">📥 导入账单</button>
+      <button class="btn ghost" data-go="queue">🗂 待分类</button>
+    </div>
+
     <h2 style="margin-top:18px">数据管理</h2>
     <div class="chart-note">数据存在这台设备的浏览器里，不上传任何服务器（除非在下方开启云同步）。建议定期导出备份。</div>
     <button class="btn ghost" id="btnExport" style="margin-top:10px">导出备份（JSON）</button>
+    <button class="btn ghost" id="btnExportCsv" style="margin-top:8px">导出 CSV（Excel / 表格可打开）</button>
     <button class="btn ghost" id="btnImportBackup" style="margin-top:8px">导入备份</button>
     <input type="file" id="backupInput" accept=".json" hidden/>
     <button class="btn ghost" id="btnExportUnknown" style="margin-top:8px">导出陌生收款方（给 Claude 批量分类）</button>
@@ -471,8 +483,17 @@
   <div class="foot">数据默认仅存本机 · 记账本 Expense Tracker</div>
 </div>
 
-<script src="rules-seed.js?v=20261224g"></script>
-<script src="parse.js?v=20261224g"></script>
-<script src="app.js?v=20261224g"></script>
+<!-- 底部导航（市面记账 App 惯例）：导入 / 待分类 从「明细」顶部与「设置 → 快捷入口」进入 -->
+<div class="tabs" id="tabs">
+  <button data-t="list" class="on"><span class="tab-ic">📋</span>明细</button>
+  <button data-t="stats"><span class="tab-ic">📊</span>统计</button>
+  <button data-t="add" class="mid"><span class="tab-ic">＋</span>记一笔</button>
+  <button data-t="game"><span class="tab-ic">🎮</span>游戏</button>
+  <button data-t="set"><span class="tab-ic">⚙️</span>设置</button>
+</div>
+
+<script src="rules-seed.js?v=20261225a"></script>
+<script src="parse.js?v=20261225a"></script>
+<script src="app.js?v=20261225a"></script>
 </body>
 </html>

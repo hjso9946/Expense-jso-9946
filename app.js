@@ -2917,9 +2917,45 @@ const LS_BILL = 'exp_bill_v1'; // 待提交的账单预览（页面刷新不丢�
 /** 文本账单 → rows（网页自己认行，不依赖 Claude）：TSV / CSV / 空格自由文本都行。
     每行认四样：日期时间、商品名、支付来源、金额（IAP 金额栏是「—」→ null）。
     表头行跳过。认出来的 rows 走同一套自动划分（商品名定类型、来源定资金）。 */
+/** Apple 购买记录/收据原文 → 标准账单行（date 商品 IAP 金额）。
+    认这些形状：日期头（"17 Dec 2026" / "2026年12月17日"）、商品行、"¥198.00" 金额行、
+    "In-App Purchase / Subscription / Total ¥…" 元信息行；金额行和上一商品行配对成一行。
+    不像 Apple 原文的（自己整理的标准行/导出账单）原样不动。 */
+function gmNormalizeApple(text) {
+  const t = String(text || '');
+  if (!/in-app purchase|subscription|total\s*[¥￥$]|\d{1,2}\s+[A-Za-z]{3,4}\.?,?\s+\d{4}|\d{4}年\d{1,2}月\d{1,2}日/i.test(t)) return t;
+  const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  const out = [];
+  let d = '', pend = '';
+  t.split(/\r?\n/).forEach((raw) => {
+    const line = raw.trim();
+    if (!line) return;
+    let m;
+    if ((m = line.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/))) {
+      out.push(line); d = m[1] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[3]).padStart(2, '0'); pend = ''; return;
+    }
+    if ((m = line.match(/^(\d{1,2})\s+([A-Za-z]{3,4})\.?,?\s+(\d{4})\b/)) && MON[m[2].toLowerCase().slice(0, 3)]) {
+      d = m[3] + '-' + String(MON[m[2].toLowerCase().slice(0, 3)]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
+      pend = ''; return;
+    }
+    if ((m = line.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日/))) {
+      d = m[1] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[3]).padStart(2, '0'); pend = ''; return;
+    }
+    if (/^(total|subtotal|合计|总额|小计|apple|收据|订单|order|购买于|app store|账户|apple id)/i.test(line)) { pend = ''; return; }
+    if (/^(in-app purchase|subscription|订阅)/i.test(line)) return;
+    const am = line.match(/[¥￥]\s*([\d,]+(?:\.\d+)?)/);
+    const prod = (am ? (pend || line.replace(am[0], ' ')) : (pend ? pend + ' ' + line : line))
+      .replace(/\s*(in-app purchase|subscription|订阅)\s*$/i, '')
+      .replace(/[\s,，。;；|]+/g, ' ').trim();
+    if (!am) { pend = prod; return; }
+    pend = '';
+    if (prod) out.push((d ? d + ' ' : '') + prod + ' IAP ' + am[1].replace(/,/g, ''));
+  });
+  return out.join('\n') || t;
+}
 function gmParseBillText(text, gameName) {
   const rows = [];
-  String(text || '').split(/\r?\n/).forEach((line) => {
+  String(gmNormalizeApple(text)).split(/\r?\n/).forEach((line) => {
     const raw = line.trim();
     if (!raw) return;
     if (/^(时间|日期|交易时间|商品|商品名|交易单号|序号|来源|支付方式|金额|合计|备注)/.test(raw) && !/\d{4}[-/]\d/.test(raw)) return; // 表头
